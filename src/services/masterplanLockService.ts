@@ -26,7 +26,7 @@ interface Position {
 
 // "010" and "10" are the same position.
 const normPos = (p: string) => String(p ?? "").trim().replace(/^0+(?=\d)/, "");
-const keyOf = (project: string, position: string) => `${String(project).trim()}::${normPos(position)}`;
+export const keyOf = (project: string, position: string) => `${String(project).trim()}::${normPos(position)}`;
 
 export const isLockedValue = (v: number | null | undefined) => v === 1 || v === 2;
 
@@ -95,6 +95,56 @@ export async function runLockWatch(): Promise<void> {
     } catch (err: any) {
         console.error(`[LOCKS] Lock watch failed: ${err.message}`);
     }
+}
+
+/**
+ * From one position's log rows (oldest first): when it was last unlocked,
+ * or undefined when it never was / is locked now. null = unlocked before the
+ * log began — Masterplan's tisk_zamcen 0 (vs. empty) marks a lock that was
+ * lifted, but not when.
+ */
+export function unlockTime(
+    rows: { locked: boolean; tisk_zamcen: number | null; created_at: Date }[],
+): Date | null | undefined {
+    let wasLocked = false;
+    let unlockedAt: Date | null | undefined;
+    for (const r of rows) {
+        if (r.locked) {
+            wasLocked = true;
+            unlockedAt = undefined;
+        } else if (unlockedAt === undefined && (wasLocked || r.tisk_zamcen === 0)) {
+            unlockedAt = wasLocked ? r.created_at : null;
+            wasLocked = true;
+        }
+    }
+    return unlockedAt;
+}
+
+/** Positions that were locked and are unlocked now, per "project::position" → unlock time (null = unknown). */
+export async function fetchUnlockTimes(positions: Position[]): Promise<Map<string, Date | null>> {
+    const result = new Map<string, Date | null>();
+    if (positions.length === 0) return result;
+    try {
+        const db = await getDb();
+        const keys = [...new Set(positions.map((p) => keyOf(p.project_number, p.position)))];
+        const rows: { project_number: string; position: string; locked: boolean; tisk_zamcen: number | null; created_at: Date }[] =
+            await db("masterplan_lock_log")
+                .whereIn(["project_number", "position"], keys.map((k) => k.split("::")))
+                .orderBy("id")
+                .select("project_number", "position", "locked", "tisk_zamcen", "created_at");
+        const byKey = new Map<string, typeof rows>();
+        for (const r of rows) {
+            const k = keyOf(r.project_number, r.position);
+            byKey.set(k, [...(byKey.get(k) ?? []), r]);
+        }
+        for (const [k, list] of byKey) {
+            const t = unlockTime(list);
+            if (t !== undefined) result.set(k, t);
+        }
+    } catch (err: any) {
+        console.error(`[LOCKS] Unlock history lookup failed: ${err.message}`);
+    }
+    return result;
 }
 
 /**

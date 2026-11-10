@@ -42,7 +42,9 @@ hardware labels/QR stickers, and pushes live updates over Socket.IO.
   prepared by hand (`hardwareOrderLookupService.ts`). An admin-managed BAAN
   code list narrows that checklist. Each row carries Masterplan flags from
   `vyroba`: `locked` (`tisk_zamcen` 1/2) and `tox` (`den_zpracovani` 8 —
-  door toxed together, not screwed).
+  door toxed together, not screwed), plus `unlocked` / `unlocked_at` — was
+  locked and no longer is, from the lock history below (`unlocked_at` null
+  when only Masterplan's `tisk_zamcen` 0 says so, from before the log).
 - **Masterplan lock history** — Masterplan keeps only the current lock, so
   `masterplanLockService.ts` logs it to `masterplan_lock_log`: every change
   seen by a watch over the prep queue and orders started in the last 14

@@ -37,6 +37,7 @@ import { getDb, getMasterplanDb } from "../config/database";
 import { normalizeWorkplace, lookupTmpData } from "./labelPrintingService";
 import { resolveHardwareOrders } from "./hardwareOrderLookupService";
 import { OrderFileItem } from "./motorOrderService";
+import { fetchUnlockTimes, keyOf } from "./masterplanLockService";
 
 const PTL_PLAN_FOLDER_PATH = process.env.PTL_PLAN_FOLDER_PATH || "";
 
@@ -440,14 +441,22 @@ export async function getPrepQueue(filters: PrepQueueFilters = {}) {
     // physical preparation is blocked by an external decision (e.g. the
     // planning department has locked the order for reprinting). A single
     // batch query fetches all relevant locks so this is not N+1.
-    const { locked, tox } = await fetchMasterplanFlags(rows);
+    const [{ locked, tox }, unlocks] = await Promise.all([fetchMasterplanFlags(rows), fetchUnlockTimes(rows)]);
     return rows
-        .map((row) => ({
-            ...row,
-            hardware_types: hardwareTypesFor(row.hardware_type, row.rail_type),
-            locked: locked.has(`${row.project_number}::${row.position}`),
-            tox: tox.has(`${row.project_number}::${row.position}`),
-        }))
+        .map((row) => {
+            const isLocked = locked.has(`${row.project_number}::${row.position}`);
+            const unlockKey = keyOf(row.project_number, row.position);
+            // Was locked in Masterplan and isn't now; unlocked_at null = time unknown.
+            const unlocked = !isLocked && unlocks.has(unlockKey);
+            return {
+                ...row,
+                hardware_types: hardwareTypesFor(row.hardware_type, row.rail_type),
+                locked: isLocked,
+                tox: tox.has(`${row.project_number}::${row.position}`),
+                unlocked,
+                unlocked_at: unlocked ? unlocks.get(unlockKey) ?? null : null,
+            };
+        })
         .filter((row) => !filters.hardwareType || row.hardware_types.includes(filters.hardwareType));
 }
 
