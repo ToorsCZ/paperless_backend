@@ -8,7 +8,9 @@ jest.mock("../../services/pdfaService", () => ({
     convertToPdfA: jest.fn(),
     PdfaConversionError: class PdfaConversionError extends Error {},
 }));
-jest.mock("../../services/workstationService", () => ({ DOC_MANAGER_URL: "http://doc-manager.test" }));
+jest.mock("../../services/workstationService", () => ({
+    DOC_MANAGER_URL: "http://doc-manager.test",
+}));
 jest.mock("fs", () => {
     const actual = jest.requireActual("fs");
     return {
@@ -26,7 +28,9 @@ import { getDb } from "../../config/database";
 import { convertToPdfA } from "../../services/pdfaService";
 import { runArchivalSweep } from "../../services/archivalService";
 
-const thenable = <T>(value: T) => ({ then: (resolve: (v: T) => void) => resolve(value) });
+const thenable = <T>(value: T) => ({
+    then: (resolve: (v: T) => void) => resolve(value),
+});
 function chainableEmpty() {
     const chain: any = {};
     chain.where = () => chain;
@@ -50,14 +54,26 @@ it("archives every order (Indy and Motor too) flat into the DMS scan folder, cop
         jest.fn((table: string) => {
             if (table === "order_archive_log") {
                 return {
-                    whereNull: () => ({ andWhere: () => ({ andWhere: () => ({ orderBy: () => thenable([row]) }) }) }),
-                    where: () => ({ update: jest.fn(() => thenable(undefined)) }),
+                    whereNull: () => ({
+                        andWhere: () => ({
+                            andWhere: () => ({
+                                orderBy: () => thenable([row]),
+                            }),
+                        }),
+                    }),
+                    where: () => ({
+                        update: jest.fn(() => thenable(undefined)),
+                    }),
                 };
             }
             if (table === "workstation_log") {
                 return {
                     distinct: () => ({
-                        where: () => thenable([{ workstation_name: "Hardware" }, { workstation_name: "Motor" }]),
+                        where: () =>
+                            thenable([
+                                { workstation_name: "Hardware" },
+                                { workstation_name: "Motor" },
+                            ]),
                     }),
                 };
             }
@@ -76,10 +92,10 @@ it("archives every order (Indy and Motor too) flat into the DMS scan folder, cop
     await runArchivalSweep();
 
     const dms = (name: string) => path.join("/tmp/test-dms-scan", name);
-    expect((fs.copyFileSync as jest.Mock).mock.calls.map((c) => c[1]).sort()).toEqual([
-        dms("SVM_SO9_020.pdf"),
-        dms("SVM_SO9_021.pdf"),
-    ]);
+    expect(
+        (fs.copyFileSync as jest.Mock).mock.calls.map((c) => c[1]).sort(),
+    ).toEqual([dms("SVM_SO9_020.pdf"), dms("SVM_SO9_021.pdf")]);
     // Built elsewhere first, never written straight into the scanned folder.
-    for (const call of (convertToPdfA as jest.Mock).mock.calls) expect(call[1]).not.toContain("test-dms-scan");
+    for (const call of (convertToPdfA as jest.Mock).mock.calls)
+        expect(call[1]).not.toContain("test-dms-scan");
 });

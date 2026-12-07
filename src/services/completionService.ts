@@ -76,7 +76,9 @@ export const listEmployees = async (): Promise<Employee[]> => {
 // name can be found again and restored.
 export const listEmployeesForAdmin = async (): Promise<EmployeeAdmin[]> => {
     const db = await getDb();
-    return db("employees").select("id", "name", "active").orderBy("name", "asc");
+    return db("employees")
+        .select("id", "name", "active")
+        .orderBy("name", "asc");
 };
 
 export const addEmployee = async (name: string): Promise<Employee> => {
@@ -96,7 +98,10 @@ export const addEmployee = async (name: string): Promise<Employee> => {
     return row;
 };
 
-export const renameEmployee = async (id: number, name: string): Promise<Employee> => {
+export const renameEmployee = async (
+    id: number,
+    name: string,
+): Promise<Employee> => {
     const db = await getDb();
     const trimmed = name.trim();
     if (!trimmed) {
@@ -144,21 +149,50 @@ export interface OrderCompletionInput {
     status: OrderCompletionStatus;
 }
 
+/** This cycle was already completed (as "complete", or with this same status). */
+export class DuplicateCompletionError extends Error {}
+
 export const recordOrderCompletion = async (
     input: OrderCompletionInput,
 ): Promise<void> => {
     const db = await getDb();
-    await db("order_completion_log").insert({
-        order_id: input.orderId,
-        workstation: input.workstation,
-        cycle_index: input.cycleIndex,
-        total_cycles: input.totalCycles,
-        product_order: input.productOrder,
-        project_number: input.projectNumber,
-        position: input.position,
-        sales_order: input.salesOrder,
-        employee_name: input.employeeName,
-        status: input.status,
+    await db.transaction(async (trx) => {
+        // Two kiosk tablets can submit the same cycle at the same moment —
+        // the advisory lock makes the second wait for the first, so the
+        // check below sees its row. Without it both insert and, for
+        // "complete", both close the order in TOORS.
+        await trx.raw("SELECT pg_advisory_xact_lock(hashtext(?))", [
+            `order-completion:${input.orderId}:${input.cycleIndex ?? ""}`,
+        ]);
+        const existing: { status: string }[] = await trx("order_completion_log")
+            .where({
+                order_id: input.orderId,
+                cycle_index: input.cycleIndex ?? null,
+            })
+            .select("status");
+        // A non-complete status can still be turned into "complete" (the
+        // document viewer's "Finish order"); nothing follows a "complete".
+        if (
+            existing.some(
+                (r) => r.status === "complete" || r.status === input.status,
+            )
+        ) {
+            throw new DuplicateCompletionError(
+                `Cycle ${input.cycleIndex ?? 1} of order ${input.orderId} is already completed`,
+            );
+        }
+        await trx("order_completion_log").insert({
+            order_id: input.orderId,
+            workstation: input.workstation,
+            cycle_index: input.cycleIndex,
+            total_cycles: input.totalCycles,
+            product_order: input.productOrder,
+            project_number: input.projectNumber,
+            position: input.position,
+            sales_order: input.salesOrder,
+            employee_name: input.employeeName,
+            status: input.status,
+        });
     });
 
     // Archival (see archivalService.ts) is driven by this "Complete" tag
@@ -267,7 +301,9 @@ export const getCompletionQueue = async (
     workplace?: string,
 ): Promise<OrderUpdate[]> => {
     const db = await getDb();
-    const cutoff = new Date(Date.now() - COMPLETION_QUEUE_WINDOW_HOURS * 60 * 60 * 1000);
+    const cutoff = new Date(
+        Date.now() - COMPLETION_QUEUE_WINDOW_HOURS * 60 * 60 * 1000,
+    );
 
     let query = db("workstation_log as wl")
         .where("wl.action", "FINISHED")
@@ -315,9 +351,10 @@ function parseDayParam(value: unknown, fallback: Date): Date {
 }
 
 function sortedCounts(counts: Map<string, number>): ProductStat[] {
-    return Array.from(counts, ([productDesc, count]) => ({ productDesc, count })).sort(
-        (a, b) => b.count - a.count,
-    );
+    return Array.from(counts, ([productDesc, count]) => ({
+        productDesc,
+        count,
+    })).sort((a, b) => b.count - a.count);
 }
 
 /** "completed" = every FINISHED cycle (a door physically finished at the
@@ -341,7 +378,8 @@ async function getCompletedProductStats(
         if (!row.order_snapshot) continue;
         let productDesc: string;
         try {
-            productDesc = JSON.parse(row.order_snapshot).productDesc || "Unknown";
+            productDesc =
+                JSON.parse(row.order_snapshot).productDesc || "Unknown";
         } catch {
             continue;
         }
@@ -381,17 +419,25 @@ async function getCheckedProductStats(
 
     if (checkRows.length === 0) return [];
 
-    const checkKey = (r: { project_number: string; position: string; workstation: string; cycle_index: number }) =>
+    const checkKey = (r: {
+        project_number: string;
+        position: string;
+        workstation: string;
+        cycle_index: number;
+    }) =>
         `${r.project_number}||${r.position}||${r.workstation}||${r.cycle_index}`;
     // A cycle can be checked more than once (re-verified after a fix) —
     // count it once.
     const checkedKeys = new Set(checkRows.map(checkKey));
 
-    const workstations = Array.from(new Set(checkRows.map((r) => r.workstation)));
-    const snapRows: { order_snapshot: string; cycle_index: number }[] = await db("workstation_log")
-        .where("action", "FINISHED")
-        .whereIn("workstation_name", workstations)
-        .select("order_snapshot", "cycle_index");
+    const workstations = Array.from(
+        new Set(checkRows.map((r) => r.workstation)),
+    );
+    const snapRows: { order_snapshot: string; cycle_index: number }[] =
+        await db("workstation_log")
+            .where("action", "FINISHED")
+            .whereIn("workstation_name", workstations)
+            .select("order_snapshot", "cycle_index");
 
     const productDescByKey = new Map<string, string>();
     for (const row of snapRows) {
@@ -471,7 +517,9 @@ export interface OrderCheckInput {
  * (filesController.ts) reads whichever cycles have at least one "ok" row
  * as checked.
  */
-export const recordOrderCheck = async (input: OrderCheckInput): Promise<void> => {
+export const recordOrderCheck = async (
+    input: OrderCheckInput,
+): Promise<void> => {
     const db = await getDb();
     await db("order_cycle_checks").insert({
         project_number: input.projectNumber,

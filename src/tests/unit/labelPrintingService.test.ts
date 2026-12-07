@@ -108,7 +108,10 @@ import {
 import { getDb } from "../../config/database";
 import fs from "fs";
 import net from "net";
-import { OrderUpdate, motorCycleRange } from "../../services/workstationService";
+import {
+    OrderUpdate,
+    motorCycleRange,
+} from "../../services/workstationService";
 import { isPrintingEnabled } from "../../services/printSettingsService";
 
 // File-scope so it applies to every describe block below, not just ones
@@ -283,7 +286,11 @@ describe("Label Printing Service", () => {
             const db = createDbMock();
             (getDb as jest.Mock).mockResolvedValue(db);
 
-            const lastCycleUpdate = { ...mockOrderUpdate, cycleIndex: 1, totalCycles: 1 };
+            const lastCycleUpdate = {
+                ...mockOrderUpdate,
+                cycleIndex: 1,
+                totalCycles: 1,
+            };
             await handleLabelPrinting(lastCycleUpdate);
 
             // handleQrSticker only gets this far (calling parseTmpFile ->
@@ -315,7 +322,9 @@ describe("Label Printing Service", () => {
                 return sampleCsvContent;
             });
             const labelRows = [{ tmpFile: "TMP123.TXT" } as any];
-            const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+            const logSpy = jest
+                .spyOn(console, "log")
+                .mockImplementation(() => {});
 
             await handleQrSticker(midCycleUpdate, labelRows);
 
@@ -362,7 +371,8 @@ describe("Label Printing Service", () => {
         const originalHost = process.env.LABEL_PRINTER_HOST_HARDWARE;
 
         afterEach(() => {
-            if (originalHost === undefined) delete process.env.LABEL_PRINTER_HOST_HARDWARE;
+            if (originalHost === undefined)
+                delete process.env.LABEL_PRINTER_HOST_HARDWARE;
             else process.env.LABEL_PRINTER_HOST_HARDWARE = originalHost;
         });
 
@@ -573,7 +583,10 @@ describe("motorCycleRange", () => {
     });
 
     it("falls back to the whole quantity in one batch when maxCycle is missing or invalid", () => {
-        expect(motorCycleRange(9, undefined, 1, 2)).toEqual({ start: 0, count: 9 });
+        expect(motorCycleRange(9, undefined, 1, 2)).toEqual({
+            start: 0,
+            count: 9,
+        });
         expect(motorCycleRange(9, 0, 1, 2)).toEqual({ start: 0, count: 9 });
         expect(motorCycleRange(9, -1, 1, 2)).toEqual({ start: 0, count: 9 });
     });
@@ -676,47 +689,103 @@ describe("handleLabelPrinting — Motor workstation batch printing (integration)
 });
 
 describe("resolveTypeFilter — per-workplace label type narrowing (KM-SVM table)", () => {
-    const HARDWARE = ["moutings", "lista_motor", "zavora", "triang. plate", "numbers", "t10_hw_kr", "t21_hw_kr", "t25_hw_kr", "t29_hw_kr", "t11_hw_kr", "t15_hw_kr"];
-    const MOTOR = ["motor", "svet_mriz", "mot_prisl", "t29_mot", "ridici_jedn", "t15_mot", "mot_prisl2", "prisl3", "prisl4"];
+    const HARDWARE = [
+        "moutings",
+        "lista_motor",
+        "zavora",
+        "triang. plate",
+        "numbers",
+        "t10_hw_kr",
+        "t21_hw_kr",
+        "t25_hw_kr",
+        "t29_hw_kr",
+        "t11_hw_kr",
+        "t15_hw_kr",
+    ];
+    const MOTOR = [
+        "motor",
+        "svet_mriz",
+        "mot_prisl",
+        "t29_mot",
+        "ridici_jedn",
+        "t15_mot",
+        "mot_prisl2",
+        "prisl3",
+        "prisl4",
+    ];
 
     it("Hardware prints exactly its own types and none of Motor's", () => {
         const hw = resolveTypeFilter("Hardware")!;
-        for (const type of HARDWARE) expect([type, hw(type)]).toEqual([type, true]);
-        for (const type of MOTOR) expect([type, hw(type)]).toEqual([type, false]);
+        for (const type of HARDWARE)
+            expect([type, hw(type)]).toEqual([type, true]);
+        for (const type of MOTOR)
+            expect([type, hw(type)]).toEqual([type, false]);
     });
 
     it("Motor prints exactly its own types and none of Hardware's", () => {
         const motor = resolveTypeFilter("Motor")!;
-        for (const type of MOTOR) expect([type, motor(type)]).toEqual([type, true]);
-        for (const type of HARDWARE) expect([type, motor(type)]).toEqual([type, false]);
+        for (const type of MOTOR)
+            expect([type, motor(type)]).toEqual([type, true]);
+        for (const type of HARDWARE)
+            expect([type, motor(type)]).toEqual([type, false]);
     });
 
     it("the two lists together cover every type configured under KM-SVM, each in exactly one", () => {
         const config = JSON.parse(
-            jest.requireActual("fs").readFileSync(require("path").join(__dirname, "../../../config/label-type-config.json"), "utf8"),
+            jest
+                .requireActual("fs")
+                .readFileSync(
+                    require("path").join(
+                        __dirname,
+                        "../../../config/label-type-config.json",
+                    ),
+                    "utf8",
+                ),
         );
-        const svm: string[] = config.filter((e: any) => e.scanB === "KM-SVM ").map((e: any) => e.type);
+        const svm: string[] = config
+            .filter((e: any) => e.scanB === "KM-SVM ")
+            .map((e: any) => e.type);
         const hw = resolveTypeFilter("Hardware")!;
         const motor = resolveTypeFilter("Motor")!;
-        for (const type of svm) expect([type, hw(type) !== motor(type)]).toEqual([type, true]);
+        for (const type of svm)
+            expect([type, hw(type) !== motor(type)]).toEqual([type, true]);
     });
 });
 
 describe("resolveWorkplacePrinter — QR sticker language", () => {
-    const keys = ["LABEL_PRINTER_LANG_HARDWARE", "LABEL_QR_PRINTER_LANG_HARDWARE"];
+    const keys = [
+        "LABEL_PRINTER_LANG_HARDWARE",
+        "LABEL_QR_PRINTER_LANG_HARDWARE",
+    ];
     const saved: Record<string, string | undefined> = {};
-    beforeEach(() => keys.forEach((k) => { saved[k] = process.env[k]; delete process.env[k]; }));
-    afterEach(() => keys.forEach((k) => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }));
+    beforeEach(() =>
+        keys.forEach((k) => {
+            saved[k] = process.env[k];
+            delete process.env[k];
+        }),
+    );
+    afterEach(() =>
+        keys.forEach((k) => {
+            if (saved[k] === undefined) delete process.env[k];
+            else process.env[k] = saved[k];
+        }),
+    );
 
     it("defaults to the workplace's own printer language", () => {
         process.env.LABEL_PRINTER_LANG_HARDWARE = "ezpl";
-        expect(resolveWorkplacePrinter("Hardware")).toMatchObject({ lang: "ezpl", qrLang: "ezpl" });
+        expect(resolveWorkplacePrinter("Hardware")).toMatchObject({
+            lang: "ezpl",
+            qrLang: "ezpl",
+        });
     });
 
     it("lets a Godex keep EZPL barcode labels while sending its QR sticker as ZPL", () => {
         process.env.LABEL_PRINTER_LANG_HARDWARE = "ezpl";
         process.env.LABEL_QR_PRINTER_LANG_HARDWARE = "zpl";
-        expect(resolveWorkplacePrinter("Hardware")).toMatchObject({ lang: "ezpl", qrLang: "zpl" });
+        expect(resolveWorkplacePrinter("Hardware")).toMatchObject({
+            lang: "ezpl",
+            qrLang: "zpl",
+        });
     });
 });
 
@@ -757,26 +826,54 @@ describe("parseTmpContent — QC requirement (00000040)", () => {
     });
 
     it("is null when the position has no 00000040 line", () => {
-        expect(parseTmpContent("pozice|010\n992|06210610|x|HL|y", "10").qcRequired).toBeNull();
+        expect(
+            parseTmpContent("pozice|010\n992|06210610|x|HL|y", "10").qcRequired,
+        ).toBeNull();
     });
 });
 
 describe("selectRowsForCycle — real 3-door order with 15 hardware boxes (604984/030)", () => {
-    const rows = parseCsvRows("\"section\";\"220796\";\"604984\";\"1\";\"section 1/3\";\"030\";\"C2207960302301\";\"T6049840302301\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"section\";\"220796\";\"604984\";\"2\";\"section 2/3\";\"030\";\"C2207960302302\";\"T6049840302302\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"section\";\"220796\";\"604984\";\"3\";\"section 3/3\";\"030\";\"C2207960302303\";\"T6049840302303\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"rail\";\"220796\";\"604984\";\"1 -  2\";\"rail 1/2\";\"030\";\"C2207960302304\";\"T6049840302304\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"rail\";\"220796\";\"604984\";\"3\";\"rail 2/2\";\"030\";\"C2207960302305\";\"T6049840302305\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 1/15\";\"030\";\"C2207960302306\";\"T6049840302306\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 2/15\";\"030\";\"C2207960302307\";\"T6049840302307\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 3/15\";\"030\";\"C2207960302308\";\"T6049840302308\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 4/15\";\"030\";\"C2207960302309\";\"T6049840302309\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 5/15\";\"030\";\"C2207960302310\";\"T6049840302310\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 6/15\";\"030\";\"C2207960302311\";\"T6049840302311\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 7/15\";\"030\";\"C2207960302312\";\"T6049840302312\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 8/15\";\"030\";\"C2207960302313\";\"T6049840302313\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 9/15\";\"030\";\"C2207960302314\";\"T6049840302314\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 10/15\";\"030\";\"C2207960302315\";\"T6049840302315\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 11/15\";\"030\";\"C2207960302316\";\"T6049840302316\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 12/15\";\"030\";\"C2207960302317\";\"T6049840302317\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 13/15\";\"030\";\"C2207960302318\";\"T6049840302318\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 14/15\";\"030\";\"C2207960302319\";\"T6049840302319\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"moutings\";\"220796\";\"604984\";\"\";\"hardware 15/15\";\"030\";\"C2207960302320\";\"T6049840302320\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"strut\";\"220796\";\"604984\";\"\";\"struts 1/2\";\"030\";\"C2207960302321\";\"T6049840302321\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"strut\";\"220796\";\"604984\";\"\";\"struts 2/2\";\"030\";\"C2207960302322\";\"T6049840302322\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"\n\"springs\";\"220796\";\"604984\";\"\";\"springs 1/1\";\"030\";\"C2207960302323\";\"T6049840302323\";\"Z605009\";\"0222\";\"4\";\"PL PL 57 240 Kamieniec Zabkowicki\";\"19\";\"TMP020252328.TXT\";\"\";\"Torsystem Butzbach Sp. z o.o.\";\"ul. Kolejowa 44\";\"PL 57 240 Kamieniec Zabkowicki\";\"PL|Poland\"");
-    const forDoor = (door: number) => selectRowsForCycle(rows, door, 3).map((r) => r.packageType);
+    const rows = parseCsvRows(
+        '"section";"220796";"604984";"1";"section 1/3";"030";"C2207960302301";"T6049840302301";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"section";"220796";"604984";"2";"section 2/3";"030";"C2207960302302";"T6049840302302";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"section";"220796";"604984";"3";"section 3/3";"030";"C2207960302303";"T6049840302303";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"rail";"220796";"604984";"1 -  2";"rail 1/2";"030";"C2207960302304";"T6049840302304";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"rail";"220796";"604984";"3";"rail 2/2";"030";"C2207960302305";"T6049840302305";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 1/15";"030";"C2207960302306";"T6049840302306";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 2/15";"030";"C2207960302307";"T6049840302307";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 3/15";"030";"C2207960302308";"T6049840302308";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 4/15";"030";"C2207960302309";"T6049840302309";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 5/15";"030";"C2207960302310";"T6049840302310";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 6/15";"030";"C2207960302311";"T6049840302311";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 7/15";"030";"C2207960302312";"T6049840302312";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 8/15";"030";"C2207960302313";"T6049840302313";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 9/15";"030";"C2207960302314";"T6049840302314";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 10/15";"030";"C2207960302315";"T6049840302315";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 11/15";"030";"C2207960302316";"T6049840302316";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 12/15";"030";"C2207960302317";"T6049840302317";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 13/15";"030";"C2207960302318";"T6049840302318";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 14/15";"030";"C2207960302319";"T6049840302319";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"moutings";"220796";"604984";"";"hardware 15/15";"030";"C2207960302320";"T6049840302320";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"strut";"220796";"604984";"";"struts 1/2";"030";"C2207960302321";"T6049840302321";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"strut";"220796";"604984";"";"struts 2/2";"030";"C2207960302322";"T6049840302322";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"\n"springs";"220796";"604984";"";"springs 1/1";"030";"C2207960302323";"T6049840302323";"Z605009";"0222";"4";"PL PL 57 240 Kamieniec Zabkowicki";"19";"TMP020252328.TXT";"";"Torsystem Butzbach Sp. z o.o.";"ul. Kolejowa 44";"PL 57 240 Kamieniec Zabkowicki";"PL|Poland"',
+    );
+    const forDoor = (door: number) =>
+        selectRowsForCycle(rows, door, 3).map((r) => r.packageType);
 
     it("splits the 15 hardware boxes evenly — 5 per door", () => {
-        const hw = (door: number) => forDoor(door).filter((t) => t.startsWith("hardware"));
-        expect(hw(1)).toEqual(["hardware 1/15", "hardware 2/15", "hardware 3/15", "hardware 4/15", "hardware 5/15"]);
-        expect(hw(2)).toEqual(["hardware 6/15", "hardware 7/15", "hardware 8/15", "hardware 9/15", "hardware 10/15"]);
-        expect(hw(3)).toEqual(["hardware 11/15", "hardware 12/15", "hardware 13/15", "hardware 14/15", "hardware 15/15"]);
+        const hw = (door: number) =>
+            forDoor(door).filter((t) => t.startsWith("hardware"));
+        expect(hw(1)).toEqual([
+            "hardware 1/15",
+            "hardware 2/15",
+            "hardware 3/15",
+            "hardware 4/15",
+            "hardware 5/15",
+        ]);
+        expect(hw(2)).toEqual([
+            "hardware 6/15",
+            "hardware 7/15",
+            "hardware 8/15",
+            "hardware 9/15",
+            "hardware 10/15",
+        ]);
+        expect(hw(3)).toEqual([
+            "hardware 11/15",
+            "hardware 12/15",
+            "hardware 13/15",
+            "hardware 14/15",
+            "hardware 15/15",
+        ]);
     });
 
     it("follows the door named in column 4 for sections and rails", () => {
-        expect(forDoor(1)).toEqual(expect.arrayContaining(["section 1/3", "rail 1/2"]));
+        expect(forDoor(1)).toEqual(
+            expect.arrayContaining(["section 1/3", "rail 1/2"]),
+        );
         expect(forDoor(2)).toEqual(expect.arrayContaining(["section 2/3"]));
         expect(forDoor(2)).not.toContain("rail 2/2");
-        expect(forDoor(3)).toEqual(expect.arrayContaining(["section 3/3", "rail 2/2"]));
+        expect(forDoor(3)).toEqual(
+            expect.arrayContaining(["section 3/3", "rail 2/2"]),
+        );
     });
 
     it("prints every label exactly once over the 3 doors", () => {

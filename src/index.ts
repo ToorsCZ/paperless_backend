@@ -40,7 +40,6 @@ import { createServer } from "http";
 import { createServer as createHttpsServer } from "https";
 import { Server } from "socket.io";
 import cors from "cors";
-import morgan from "morgan";
 import path from "path";
 import fs from "fs";
 
@@ -50,7 +49,6 @@ import { createWebFrontendMiddleware } from "./middleware/webFrontend";
 import { redactApiKey } from "./utils/redactApiKey";
 import { initPrintSettings } from "./services/printSettingsService";
 
-import queueRoutes from "./routes/queue";
 import filesRoutes from "./routes/files";
 import workstationRoutes from "./routes/workstations";
 import employeesRoutes from "./routes/employees";
@@ -85,7 +83,9 @@ function buildTlsOptions(): import("https").ServerOptions | null {
     if (SSL_PFX_PATH) {
         if (!fs.existsSync(SSL_PFX_PATH)) {
             if (process.env.NODE_ENV === "test") return null; // cert won't exist on dev machines
-            throw new Error(`[SERVER] SSL_PFX_PATH is set but file not found: ${SSL_PFX_PATH}`);
+            throw new Error(
+                `[SERVER] SSL_PFX_PATH is set but file not found: ${SSL_PFX_PATH}`,
+            );
         }
         return {
             pfx: fs.readFileSync(SSL_PFX_PATH),
@@ -220,39 +220,25 @@ if (fs.existsSync(WEB_BUILD_PATH)) {
 // they were legitimate traffic.
 app.use(apiKeyAuth);
 
-// Log all incoming API requests with their payload. The apiKey query param
-// (see middleware/apiKeyAuth.ts) is redacted here so the shared secret
-// never lands in console output.
+// One line per request, once it's answered: method, URL (query included),
+// status, duration and the (truncated) body. The apiKey query param (see
+// middleware/apiKeyAuth.ts) is redacted so the shared secret never lands
+// in the log.
 app.use((req, res, next) => {
-    const safeUrl = redactApiKey(req.url);
-    if (req.body && Object.keys(req.body).length > 0) {
-        let bodyStr = JSON.stringify(req.body);
-        if (bodyStr.length > 2000) bodyStr = bodyStr.substring(0, 2000) + "...";
-        logger.info("API", `${req.method} ${safeUrl} ${bodyStr}`);
-    } else if (Object.keys(req.query).length > 0) {
-        const safeQuery = { ...req.query };
-        if ("apiKey" in safeQuery) safeQuery.apiKey = "***";
+    const start = Date.now();
+    res.on("finish", () => {
+        let body = "";
+        if (req.body && Object.keys(req.body).length > 0) {
+            body = " " + JSON.stringify(req.body);
+            if (body.length > 2000) body = body.substring(0, 2000) + "...";
+        }
         logger.info(
             "API",
-            `${req.method} ${safeUrl} query=${JSON.stringify(safeQuery)}`,
+            `${req.method} ${redactApiKey(req.originalUrl)} ${res.statusCode} ${Date.now() - start}ms${body}`,
         );
-    } else {
-        logger.info("API", `${req.method} ${safeUrl}`);
-    }
+    });
     next();
 });
-
-app.use(
-    morgan("dev", {
-        // morgan's "dev" format includes the URL — redact the same param
-        // there too, or the key still leaks via this second logger.
-        skip: () => false,
-        stream: {
-            write: (line: string) =>
-                logger.info("HTTP", redactApiKey(line).trimEnd()),
-        },
-    }),
-);
 
 // Static files for PDFs
 const STORAGE_PATH = process.env.STORAGE_PATH || "./storage";
@@ -266,7 +252,6 @@ if (!fs.existsSync(UPLOADS_PATH)) {
 }
 
 app.use("/files", express.static(STORAGE_PATH));
-app.use("/queue", queueRoutes);
 app.use("/files", filesRoutes);
 app.use("/workstations", workstationRoutes);
 app.use("/employees", employeesRoutes);
@@ -288,7 +273,10 @@ io.on("connection", (socket) => {
 // Start server
 if (process.env.NODE_ENV !== "test") {
     httpServer.listen({ port: Number(PORT), host: HOST }, () => {
-        logger.info("SERVER", `Server running on ${HOST ?? "all interfaces"}, port ${PORT}`);
+        logger.info(
+            "SERVER",
+            `Server running on ${HOST ?? "all interfaces"}, port ${PORT}`,
+        );
 
         // Start polling workstations
         const { pollWorkstations } = require("./services/workstationService");
@@ -329,10 +317,16 @@ if (process.env.NODE_ENV !== "test") {
         );
 
         // Masterplan lock history (see services/masterplanLockService.ts)
-        const { runLockWatch, LOCK_CHECK_INTERVAL_MS } = require("./services/masterplanLockService");
+        const {
+            runLockWatch,
+            LOCK_CHECK_INTERVAL_MS,
+        } = require("./services/masterplanLockService");
         runLockWatch();
         setInterval(runLockWatch, LOCK_CHECK_INTERVAL_MS);
-        logger.info("SERVER", `Masterplan lock watch started (interval: ${LOCK_CHECK_INTERVAL_MS}ms)`);
+        logger.info(
+            "SERVER",
+            `Masterplan lock watch started (interval: ${LOCK_CHECK_INTERVAL_MS}ms)`,
+        );
     });
 }
 

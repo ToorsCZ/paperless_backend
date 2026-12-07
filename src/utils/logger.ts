@@ -38,7 +38,7 @@ const COLORS: Record<LogLevel, string> = {
 };
 const RESET = "\x1b[0m";
 
-// Strips ANSI escape sequences (e.g. morgan's "dev" color codes) so the
+// Strips ANSI escape sequences (e.g. colored console output) so the
 // log file stays plain text.
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 

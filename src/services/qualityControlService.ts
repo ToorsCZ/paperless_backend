@@ -66,9 +66,19 @@ async function findEngineerRowByPin(
 ): Promise<QualityEngineer | null> {
     if (!PIN_PATTERN.test(pin)) return null;
     const db = await getDb();
-    let query = db("quality_engineers").select("id", "name", "active", "pin_hash");
+    let query = db("quality_engineers").select(
+        "id",
+        "name",
+        "active",
+        "pin_hash",
+    );
     if (!includeHidden) query = query.where({ active: true });
-    const rows: { id: number; name: string; active: boolean; pin_hash: string }[] = await query;
+    const rows: {
+        id: number;
+        name: string;
+        active: boolean;
+        pin_hash: string;
+    }[] = await query;
     for (const row of rows) {
         if (await pinMatches(pin, row.pin_hash)) {
             return { id: row.id, name: row.name, active: !!row.active };
@@ -78,29 +88,41 @@ async function findEngineerRowByPin(
 }
 
 /** The active engineer whose PIN this is, or null. */
-export const findEngineerByPin = (pin: string) => findEngineerRowByPin(pin, false);
+export const findEngineerByPin = (pin: string) =>
+    findEngineerRowByPin(pin, false);
 
 // A PIN identifies its engineer, so it must be unique — across hidden
 // engineers too, so restoring one can never leave two owners of one PIN.
 async function assertPinFree(pin: string, exceptId?: number): Promise<void> {
     const owner = await findEngineerRowByPin(pin, true);
     if (owner && owner.id !== exceptId) {
-        throw new QcValidationError("PIN is already used by another quality engineer");
+        throw new QcValidationError(
+            "PIN is already used by another quality engineer",
+        );
     }
 }
 
 export const listQualityEngineers = async (): Promise<QualityEngineer[]> => {
     const db = await getDb();
-    return db("quality_engineers").select("id", "name", "active").orderBy("name", "asc");
+    return db("quality_engineers")
+        .select("id", "name", "active")
+        .orderBy("name", "asc");
 };
 
-export const createQualityEngineer = async (name: unknown, pin: unknown): Promise<QualityEngineer> => {
+export const createQualityEngineer = async (
+    name: unknown,
+    pin: unknown,
+): Promise<QualityEngineer> => {
     const validName = validateName(name);
     const validPin = validatePin(pin);
     await assertPinFree(validPin);
     const db = await getDb();
     const [row] = await db("quality_engineers")
-        .insert({ name: validName, pin_hash: await hashPin(validPin), active: true })
+        .insert({
+            name: validName,
+            pin_hash: await hashPin(validPin),
+            active: true,
+        })
         .returning(["id", "name", "active"]);
     return row;
 };
@@ -129,7 +151,10 @@ export const updateQualityEngineer = async (
 // Hide/restore only — past QC rows keep the engineer's name regardless. A
 // hidden engineer's PIN stays reserved (see assertPinFree), so restoring is
 // always safe.
-export const setQualityEngineerActive = async (id: number, active: boolean): Promise<QualityEngineer> => {
+export const setQualityEngineerActive = async (
+    id: number,
+    active: boolean,
+): Promise<QualityEngineer> => {
     const db = await getDb();
     const [row] = await db("quality_engineers")
         .where({ id })
@@ -149,7 +174,10 @@ export interface QcCheckInput {
     note?: string;
 }
 
-export const recordQcCheck = async (input: QcCheckInput, engineer: QualityEngineer): Promise<void> => {
+export const recordQcCheck = async (
+    input: QcCheckInput,
+    engineer: QualityEngineer,
+): Promise<void> => {
     const db = await getDb();
     await db("order_qc_checks").insert({
         project_number: input.projectNumber,

@@ -35,7 +35,10 @@
 
 import axios from "axios";
 
-const TOORS_SERVICE_URL = (process.env.TOORS_SERVICE_URL || "").replace(/\/$/, "");
+const TOORS_SERVICE_URL = (process.env.TOORS_SERVICE_URL || "").replace(
+    /\/$/,
+    "",
+);
 
 export interface ToorsCloseResult {
     /** True once the bridge has accepted the job into its queue — NOT
@@ -67,18 +70,30 @@ export async function closeOrderInToors(
         console.log(
             `[TOORS] TOORS_SERVICE_URL not set — skipping ERP close for order ${productOrder}`,
         );
-        return { queued: false, order_number: productOrder, error: "TOORS_SERVICE_URL not configured" };
+        return {
+            queued: false,
+            order_number: productOrder,
+            error: "TOORS_SERVICE_URL not configured",
+        };
     }
 
     if (!productOrder) {
-        console.warn("[TOORS] closeOrderInToors called with empty productOrder — skipping");
-        return { queued: false, order_number: productOrder, error: "Empty product order number" };
+        console.warn(
+            "[TOORS] closeOrderInToors called with empty productOrder — skipping",
+        );
+        return {
+            queued: false,
+            order_number: productOrder,
+            error: "Empty product order number",
+        };
     }
 
     const qty = Math.max(1, Math.floor(quantity));
 
     try {
-        console.log(`[TOORS] Queuing close for order ${productOrder} (quantity: ${qty}) via ${TOORS_SERVICE_URL}`);
+        console.log(
+            `[TOORS] Queuing close for order ${productOrder} (quantity: ${qty}) via ${TOORS_SERVICE_URL}`,
+        );
 
         const response = await axios.post(
             `${TOORS_SERVICE_URL}/close-order`,
@@ -87,11 +102,20 @@ export async function closeOrderInToors(
         );
         const jobId: string | undefined = response.data?.job_id;
 
-        console.log(`[TOORS] Order ${productOrder} queued as job ${jobId} — not waiting for the result`);
-        return { queued: true, order_number: productOrder, ...(jobId ? { job_id: jobId } : {}) };
+        console.log(
+            `[TOORS] Order ${productOrder} queued as job ${jobId} — not waiting for the result`,
+        );
+        return {
+            queued: true,
+            order_number: productOrder,
+            ...(jobId ? { job_id: jobId } : {}),
+        };
     } catch (err: any) {
-        const detail = err?.response?.data?.detail || err?.message || String(err);
-        console.error(`[TOORS] Failed to queue close for order ${productOrder}: ${detail}`);
+        const detail =
+            err?.response?.data?.detail || err?.message || String(err);
+        console.error(
+            `[TOORS] Failed to queue close for order ${productOrder}: ${detail}`,
+        );
         return { queued: false, order_number: productOrder, error: detail };
     }
 }

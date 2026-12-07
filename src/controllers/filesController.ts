@@ -1,8 +1,5 @@
 import { Request, Response } from "express";
 import { getDb } from "../config/database";
-import path from "path";
-import fs from "fs";
-import { convertToPdfA, PdfaConversionError } from "../services/pdfaService";
 import { resolvePbomTypeForWorkplace } from "../config/documentTypes";
 import { getQcRequiredForPositions } from "../services/qcRequirementService";
 import { getOrderHistory } from "../services/orderHistoryService";
@@ -42,7 +39,8 @@ interface CycleCheckDetail {
     awaitingFix: boolean;
 }
 
-const timeOf = (value: unknown): number => (value ? new Date(value as any).getTime() : 0);
+const timeOf = (value: unknown): number =>
+    value ? new Date(value as any).getTime() : 0;
 
 // A quality engineer's sign-off on one cycle (order_qc_checks) — separate
 // from, and in addition to, the standard check above.
@@ -109,7 +107,11 @@ const EMPTY_QC_STATUS: QcCheckStatus = {
  */
 async function getCheckStatusForPositions(
     db: any,
-    positions: { project_number: string; position: string; workstation: string }[],
+    positions: {
+        project_number: string;
+        position: string;
+        workstation: string;
+    }[],
 ): Promise<Map<string, PositionCheckStatus>> {
     const result = new Map<string, PositionCheckStatus>();
     if (positions.length === 0) return result;
@@ -131,14 +133,30 @@ async function getCheckStatusForPositions(
         }
         set.add(p.workstation);
     }
-    const posPairs = Array.from(workstationsByPosKey.keys()).map((k) => k.split("||"));
-    const completionTriples = positions.map((p) => [p.project_number, p.position, p.workstation]);
+    const posPairs = Array.from(workstationsByPosKey.keys()).map((k) =>
+        k.split("||"),
+    );
+    const completionTriples = positions.map((p) => [
+        p.project_number,
+        p.position,
+        p.workstation,
+    ]);
 
-    const [completionRows, finishedCycleRows, prepRows, planRows, checkRows, qcCheckRows] = await Promise.all([
+    const [
+        completionRows,
+        finishedCycleRows,
+        prepRows,
+        planRows,
+        checkRows,
+        qcCheckRows,
+    ] = await Promise.all([
         db("order_completion_log")
             .select("project_number", "position", "workstation")
             .max("total_cycles as max_total_cycles")
-            .whereIn(["project_number", "position", "workstation"], completionTriples)
+            .whereIn(
+                ["project_number", "position", "workstation"],
+                completionTriples,
+            )
             .groupBy("project_number", "position", "workstation"),
         // Which specific cycle_index values actually reached the kiosk
         // (order_completion_log has a row for them) — a cycle is only
@@ -148,7 +166,10 @@ async function getCheckStatusForPositions(
         // reduction already uses.
         db("order_completion_log")
             .select("project_number", "position", "workstation", "cycle_index")
-            .whereIn(["project_number", "position", "workstation"], completionTriples),
+            .whereIn(
+                ["project_number", "position", "workstation"],
+                completionTriples,
+            ),
         db("order_preparation_log")
             .select("project_number", "position")
             .max("total_cycles as max_total_cycles")
@@ -194,14 +215,16 @@ async function getCheckStatusForPositions(
         const pk = posKey(r.project_number, r.position);
         for (const ws of workstationsByPosKey.get(pk) ?? []) {
             const k = key(r.project_number, r.position, ws);
-            if (!totalByKey.has(k)) totalByKey.set(k, Number(r.max_total_cycles) || 1);
+            if (!totalByKey.has(k))
+                totalByKey.set(k, Number(r.max_total_cycles) || 1);
         }
     }
     for (const r of planRows as any[]) {
         const pk = posKey(r.project_number, r.position);
         for (const ws of workstationsByPosKey.get(pk) ?? []) {
             const k = key(r.project_number, r.position, ws);
-            if (!totalByKey.has(k)) totalByKey.set(k, Number(r.max_quantity) || 1);
+            if (!totalByKey.has(k))
+                totalByKey.set(k, Number(r.max_quantity) || 1);
         }
     }
 
@@ -253,29 +276,32 @@ async function getCheckStatusForPositions(
         // total with zero completions), so a not-yet-produced order never
         // offers cycle 1 as "checked: false, needs checking" incorrectly —
         // it simply isn't in the list.
-        const finishedCycleIndexes = Array.from(finishedCyclesByKey.get(k) ?? []).sort(
-            (a, b) => a - b,
-        );
+        const finishedCycleIndexes = Array.from(
+            finishedCyclesByKey.get(k) ?? [],
+        ).sort((a, b) => a - b);
 
-        const cycles: CycleCheckDetail[] = finishedCycleIndexes.map((cycleIndex) => {
-            const row = byCycle?.get(cycleIndex);
-            // A QC problem newer than the latest standard check sends the
-            // cycle back: it needs fixing and checking again — an earlier
-            // "ok" check no longer counts. A new "ok" check after the QC
-            // report makes it checked again (and ready for QC).
-            const qcRow = qcByCycle?.get(cycleIndex);
-            const awaitingFix =
-                qcRow?.status === "issue" && timeOf(qcRow.created_at) > timeOf(row?.created_at);
-            return {
-                cycleIndex,
-                checked: row?.status === "ok" && !awaitingFix,
-                status: row?.status ?? null,
-                employeeName: row?.employee_name ?? null,
-                note: row?.note ?? null,
-                checkedAt: row?.created_at ?? null,
-                awaitingFix,
-            };
-        });
+        const cycles: CycleCheckDetail[] = finishedCycleIndexes.map(
+            (cycleIndex) => {
+                const row = byCycle?.get(cycleIndex);
+                // A QC problem newer than the latest standard check sends the
+                // cycle back: it needs fixing and checking again — an earlier
+                // "ok" check no longer counts. A new "ok" check after the QC
+                // report makes it checked again (and ready for QC).
+                const qcRow = qcByCycle?.get(cycleIndex);
+                const awaitingFix =
+                    qcRow?.status === "issue" &&
+                    timeOf(qcRow.created_at) > timeOf(row?.created_at);
+                return {
+                    cycleIndex,
+                    checked: row?.status === "ok" && !awaitingFix,
+                    status: row?.status ?? null,
+                    employeeName: row?.employee_name ?? null,
+                    note: row?.note ?? null,
+                    checkedAt: row?.created_at ?? null,
+                    awaitingFix,
+                };
+            },
+        );
 
         const checkedCycles = cycles.filter((c) => c.checked).length;
         const uncheckedCycles = cycles
@@ -284,17 +310,19 @@ async function getCheckStatusForPositions(
 
         // Same rules for the QC sign-off: only finished cycles, and done
         // only once every cycle of the order has an "ok".
-        const qcCycles: QcCycleDetail[] = finishedCycleIndexes.map((cycleIndex) => {
-            const row = qcByCycle?.get(cycleIndex);
-            return {
-                cycleIndex,
-                checked: row?.status === "ok",
-                status: row?.status ?? null,
-                engineerName: row?.engineer_name ?? null,
-                note: row?.note ?? null,
-                checkedAt: row?.created_at ?? null,
-            };
-        });
+        const qcCycles: QcCycleDetail[] = finishedCycleIndexes.map(
+            (cycleIndex) => {
+                const row = qcByCycle?.get(cycleIndex);
+                return {
+                    cycleIndex,
+                    checked: row?.status === "ok",
+                    status: row?.status ?? null,
+                    engineerName: row?.engineer_name ?? null,
+                    note: row?.note ?? null,
+                    checkedAt: row?.created_at ?? null,
+                };
+            },
+        );
         const qcCheckedCycles = qcCycles.filter((c) => c.checked).length;
 
         result.set(k, {
@@ -306,7 +334,9 @@ async function getCheckStatusForPositions(
             qc: {
                 checked: totalCycles > 0 && qcCheckedCycles >= totalCycles,
                 checkedCycles: qcCheckedCycles,
-                uncheckedCycles: qcCycles.filter((c) => !c.checked).map((c) => c.cycleIndex),
+                uncheckedCycles: qcCycles
+                    .filter((c) => !c.checked)
+                    .map((c) => c.cycleIndex),
                 cycles: qcCycles,
             },
         });
@@ -349,7 +379,9 @@ export const getDocumentById = async (req: Request, res: Response) => {
             .orderBy("created_at", "desc");
         const latestCompletion =
             (completionRows as any[]).find(
-                (r) => resolvePbomTypeForWorkplace(r.workstation) === doc.document_type,
+                (r) =>
+                    resolvePbomTypeForWorkplace(r.workstation) ===
+                    doc.document_type,
             ) ?? null;
 
         const hasEditedRevision = await db("revisions")
@@ -362,16 +394,26 @@ export const getDocumentById = async (req: Request, res: Response) => {
         // Who completed each cycle at THIS document's workstation (newest
         // row per cycle_index wins — rows are already newest-first), so a
         // checker can go ask the right person about it.
-        const completedByCycle = new Map<number, { employee_name: string; created_at: string }>();
+        const completedByCycle = new Map<
+            number,
+            { employee_name: string; created_at: string }
+        >();
         for (const r of completionRows as any[]) {
             if (r.workstation !== workstation) continue;
             const idx = r.cycle_index ?? 1;
             if (!completedByCycle.has(idx)) {
-                completedByCycle.set(idx, { employee_name: r.employee_name, created_at: r.created_at });
+                completedByCycle.set(idx, {
+                    employee_name: r.employee_name,
+                    created_at: r.created_at,
+                });
             }
         }
         const checkStatusMap = await getCheckStatusForPositions(db, [
-            { project_number: doc.project_number, position: doc.position, workstation },
+            {
+                project_number: doc.project_number,
+                position: doc.position,
+                workstation,
+            },
         ]);
         const checkStatus = checkStatusMap.get(
             `${doc.project_number}||${doc.position}||${workstation}`,
@@ -411,7 +453,11 @@ export const getDocumentById = async (req: Request, res: Response) => {
         // for this position at this workstation, oldest first — the check
         // modals show it per cycle, so repeated rounds stay visible.
         const history = latestCompletion
-            ? await getOrderHistory(doc.project_number, doc.position, workstation)
+            ? await getOrderHistory(
+                  doc.project_number,
+                  doc.position,
+                  workstation,
+              )
             : [];
 
         res.json({
@@ -419,7 +465,9 @@ export const getDocumentById = async (req: Request, res: Response) => {
             status: latestCompletion?.status || null,
             // Needs a quality-control sign-off per its TMP file; null while
             // not resolved yet. See qcRequirementService.
-            qc_required: qcRequiredMap.get(`${doc.project_number}||${doc.position}`) ?? null,
+            qc_required:
+                qcRequiredMap.get(`${doc.project_number}||${doc.position}`) ??
+                null,
             qc_checked: checkStatus.qc.checked,
             qc_checked_cycles: checkStatus.qc.checkedCycles,
             qc_cycles: checkStatus.qc.cycles,
@@ -435,8 +483,10 @@ export const getDocumentById = async (req: Request, res: Response) => {
             // showing the aggregate count.
             cycles: checkStatus.cycles.map((c) => ({
                 ...c,
-                completedBy: completedByCycle.get(c.cycleIndex)?.employee_name ?? null,
-                completedAt: completedByCycle.get(c.cycleIndex)?.created_at ?? null,
+                completedBy:
+                    completedByCycle.get(c.cycleIndex)?.employee_name ?? null,
+                completedAt:
+                    completedByCycle.get(c.cycleIndex)?.created_at ?? null,
             })),
             completion: latestCompletion
                 ? {
@@ -575,12 +625,18 @@ export const getDocumentsOverview = async (req: Request, res: Response) => {
             distinctPositions.length > 0
                 ? await db("documents").whereIn(
                       ["project_number", "position"],
-                      distinctPositions.map((p) => [p.project_number, p.position]),
+                      distinctPositions.map((p) => [
+                          p.project_number,
+                          p.position,
+                      ]),
                   )
                 : [];
         const documentByKey = new Map<string, any>();
         for (const d of documentRows) {
-            documentByKey.set(`${d.project_number}||${d.position}||${d.document_type}`, d);
+            documentByKey.set(
+                `${d.project_number}||${d.position}||${d.document_type}`,
+                d,
+            );
         }
 
         const docIds = documentRows.map((d: any) => d.id);
@@ -597,10 +653,19 @@ export const getDocumentsOverview = async (req: Request, res: Response) => {
         // for the same position are independent and must be checked
         // independently.
         const distinctPositionWorkstations = Array.from(
-            new Set(rows.map((r: any) => `${r.project_number}||${r.position}||${r.workstation}`)),
+            new Set(
+                rows.map(
+                    (r: any) =>
+                        `${r.project_number}||${r.position}||${r.workstation}`,
+                ),
+            ),
         ).map((key) => {
             const [project_number, position, workstation] = key.split("||");
-            return { project_number: project_number!, position: position!, workstation: workstation! };
+            return {
+                project_number: project_number!,
+                position: position!,
+                workstation: workstation!,
+            };
         });
         const checkStatusByPosition = await getCheckStatusForPositions(
             db,
@@ -676,7 +741,9 @@ export const getDocumentsOverview = async (req: Request, res: Response) => {
                 // = "j"); null while not resolved yet (see
                 // qcRequirementService — filled in the background).
                 qc_required:
-                    qcRequiredByPosition.get(`${row.project_number}||${row.position}`) ?? null,
+                    qcRequiredByPosition.get(
+                        `${row.project_number}||${row.position}`,
+                    ) ?? null,
                 // The quality engineer's per-cycle sign-off (order_qc_checks)
                 // — separate from checked/checked_cycles above.
                 qc_checked: check.qc.checked,
@@ -691,67 +758,14 @@ export const getDocumentsOverview = async (req: Request, res: Response) => {
             items = items.filter((i) => !i.checked);
         }
         if (qcOnly) {
-            items = items.filter((i) => i.qc_required === true && !i.qc_checked);
+            items = items.filter(
+                (i) => i.qc_required === true && !i.qc_checked,
+            );
         }
 
         res.json({ items });
     } catch (error) {
         console.error("Error fetching documents overview:", error);
-        res.status(500).json({ error: "Internal server error" });
-    }
-};
-
-export const exportPdfa = async (req: Request, res: Response) => {
-    const { id } = req.params;
-    console.log(`[Backend] exportPdfa called for docId: ${id}`);
-
-    try {
-        const db = await getDb();
-        const doc = await db("documents").where({ id }).first();
-        const latestRevision = await db("revisions")
-            .select("filename")
-            .where({ document_id: id })
-            .orderBy("version", "desc")
-            .first();
-
-        if (!latestRevision) {
-            return res
-                .status(404)
-                .json({ error: "No revisions found for this document" });
-        }
-
-        const storagePath = process.env.STORAGE_PATH || "./storage";
-        const inputPath = path.join(storagePath, latestRevision.filename);
-
-        const pdfaDir = path.join(storagePath, "pdfa");
-        const outputFilename = latestRevision.filename.replace(
-            ".pdf",
-            "_pdfa.pdf",
-        );
-        const outputPath = path.join(pdfaDir, outputFilename);
-
-        if (!fs.existsSync(inputPath)) {
-            return res.status(404).json({ error: "Source file not found" });
-        }
-
-        console.log(
-            `[Backend] Exporting ${latestRevision.filename} to PDF/A via Ghostscript...`,
-        );
-        await convertToPdfA(inputPath, outputPath, {
-            title: doc?.name || latestRevision.filename,
-        });
-
-        console.log(`[Backend] PDF/A export saved to: ${outputPath}`);
-        res.json({
-            message: "Exported to PDF/A successfully",
-            filename: outputFilename,
-            fullPath: outputPath,
-        });
-    } catch (error) {
-        console.error("Error exporting PDF/A:", error);
-        if (error instanceof PdfaConversionError) {
-            return res.status(502).json({ error: error.message });
-        }
         res.status(500).json({ error: "Internal server error" });
     }
 };

@@ -118,14 +118,12 @@ src/
 ├── routes/                   # Thin Express routers, one per resource
 │   ├── workstations.ts       # /workstations
 │   ├── files.ts              # /files
-│   ├── queue.ts              # /queue
 │   ├── prepQueue.ts          # /prep-queue
 │   ├── employees.ts          # /employees (+ /employees/admin)
 │   └── settings.ts           # /settings
 ├── controllers/              # Request handling per route file
 │   ├── workstationController.ts
 │   ├── filesController.ts
-│   ├── queueController.ts
 │   ├── prepQueueController.ts
 │   ├── completionController.ts     # completion, prep labels, checks, admin, stats
 │   ├── qualityControlController.ts
@@ -144,12 +142,11 @@ src/
 │   ├── archivalService.ts            # PDF/A retention sweep
 │   ├── documentPrinterService.ts     # network printer output, prep label PDF
 │   ├── printSettingsService.ts       # live printing on/off switch
-│   ├── pdfaService.ts                # Ghostscript-based PDF → PDF/A conversion
-│   └── notificationService.ts        # queue-updated / queue-new-item socket emits
+│   └── pdfaService.ts                # Ghostscript-based PDF → PDF/A conversion
 ├── models/
 ├── utils/
 │   ├── logger.ts             # Leveled logger: console + app.log capture
-│   └── code39Barcode.ts      # Code 39 geometry, BC3of9 font discovery + PDF embedding
+│   └── code39Barcode.ts      # Code 39 geometry, font discovery
 └── tests/
     ├── unit/
     ├── integration/
@@ -171,7 +168,6 @@ headers, never in bodies, because request bodies are logged.
 | GET    | `/workstations`                      | Current state of all tracked workstations                                                              |
 | GET    | `/workstations/workplaces`           | Distinct list of known workplace names                                                                 |
 | POST   | `/workstations/order-update`         | **Webhook** from the production system (`STARTED`/`FINISHED`); labels, documentation, socket broadcast |
-| GET    | `/workstations/log`                  | Historical order-update log                                                                            |
 | POST   | `/workstations/import-pbom`          | Open a BOM from doc_manager for an order/position (find-or-create document)                            |
 | GET    | `/workstations/search-pbom`          | Search orders/positions that have BOMs                                                                 |
 | GET    | `/workstations/pbom-types`           | BOM types available for one position                                                                   |
@@ -181,10 +177,9 @@ headers, never in bodies, because request bodies are logged.
 | GET    | `/workstations/documents/:id/render` | Render a document for viewing/printing                                                                 |
 | GET    | `/files`                             | Documents overview (status, check/QC progress, filters)                                                |
 | GET    | `/files/:id`                         | Single document with status, cycles, check/QC state and history                                        |
-| POST   | `/files/:id/export-pdfa`             | Convert & export a document as PDF/A                                                                   |
 | GET    | `/files/*` (static)                  | Serves PDFs from `STORAGE_PATH`                                                                        |
 | GET    | `/settings/printing`                 | Is printing switched on?                                                                               |
-| POST   | `/settings/printing`                 | Switch printing on/off (live, no restart)                                                              |
+| POST   | `/settings/printing`                 | **admin** — switch printing on/off (live, no restart)                                                  |
 
 ### Completion, checks & stats
 
@@ -205,8 +200,6 @@ headers, never in bodies, because request bodies are logged.
 | Method | Path                               | Purpose                                                              |
 | ------ | ---------------------------------- | -------------------------------------------------------------------- |
 | GET    | `/prep-queue`                      | Pending prep-queue items (filter by date/workplace/hardware type)    |
-| GET    | `/prep-queue/workplaces`           | Distinct workplaces in the prep queue                                |
-| GET    | `/prep-queue/hardware-types`       | Distinct hardware families (Indy, Guardy, …)                         |
 | POST   | `/prep-queue/refresh`              | Force a re-read of the production plan files                         |
 | GET    | `/prep-queue/items`                | An order's checklist of items to prepare by hand (not in P2L)        |
 | POST   | `/prep-queue/items/check`          | Tick a checklist item                                                |
@@ -229,22 +222,12 @@ headers, never in bodies, because request bodies are logged.
 | GET/POST | `/employees/admin/prep-baan-codes`                            | **admin** — BAAN codes the prep checklist shows      |
 | DELETE   | `/employees/admin/prep-baan-codes/:id`                        | **admin** — remove a code                            |
 
-### Queue
-
-| Method | Path                | Purpose                      |
-| ------ | ------------------- | ---------------------------- |
-| GET    | `/queue`            | Print/processing queue       |
-| POST   | `/queue`            | Add an item to the queue     |
-| PATCH  | `/queue/:id/status` | Update a queue item's status |
-
 ## 5. Socket.IO events (server → client)
 
 | Event                      | Emitted by               | Payload                                                     | Purpose                                  |
 | -------------------------- | ------------------------ | ----------------------------------------------------------- | ---------------------------------------- |
 | `workstation-order-update` | `workstationService.ts`  | `{ order, cycleIndex, totalCycles, _id, datetime, action }` | Real-time order STARTED/FINISHED event   |
 | `workstations-updated`     | `workstationService.ts`  | full workstation list (or none)                             | Tells clients to refetch `/workstations` |
-| `queue-updated`            | `notificationService.ts` | queue item                                                  | A queue item changed                     |
-| `queue-new-item`           | `notificationService.ts` | queue item                                                  | A new item was added to the queue        |
 
 CORS is currently wide open (`origin: "*"`) on both the HTTP and Socket.IO
 layers, matching the mobile app connecting from arbitrary dev-machine IPs.
@@ -286,7 +269,7 @@ The companion **`paperless_mobile`** Expo app is the primary client of this
 API:
 
 - It calls this server's REST endpoints (`/workstations`, `/files`,
-  `/prep-queue`, `/employees`, `/settings`, `/queue`) via Axios, pointed at
+  `/prep-queue`, `/employees`, `/settings`) via Axios, pointed at
   `http://<dev-machine-ip>:5300` in dev or a fixed production host/port.
 - It listens on the same Socket.IO server for `workstation-order-update`
   and `workstations-updated` to refresh workstation cards live instead of
@@ -331,7 +314,7 @@ unset, or pointing it somewhere that doesn't exist, disables the web
 frontend entirely — the API keeps working exactly as before either way.
 
 **How the routing works:** requests matching a real API prefix
-(`/workstations`, `/queue`, `/files`, `/employees`, `/prep-queue`,
+(`/workstations`, `/files`, `/employees`, `/prep-queue`,
 `/settings`, `/health` — see `middleware/webFrontend.ts`) go through the normal
 `apiKeyAuth` + route handling, unchanged. Everything else is treated as a
 page request: a real static file (JS bundle, fonts, images) is served

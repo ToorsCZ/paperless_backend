@@ -46,10 +46,23 @@ export async function getOrderHistory(
         // filesController.getCheckStatusForPositions).
         db("order_cycle_checks")
             .where({ project_number: projectNumber, position })
-            .select("cycle_index", "employee_name", "status", "note", "workstation", "created_at"),
+            .select(
+                "cycle_index",
+                "employee_name",
+                "status",
+                "note",
+                "workstation",
+                "created_at",
+            ),
         db("order_qc_checks")
             .where({ project_number: projectNumber, position, workstation })
-            .select("cycle_index", "engineer_name", "status", "note", "created_at"),
+            .select(
+                "cycle_index",
+                "engineer_name",
+                "status",
+                "note",
+                "created_at",
+            ),
     ]);
 
     const events: OrderHistoryEvent[] = [
@@ -91,8 +104,15 @@ export async function getOrderHistory(
 
     // Oldest first — reads as a log. Same timestamp: keep the natural
     // order prepared → completed → check → qc.
-    const typeOrder: Record<OrderHistoryEventType, number> = { prepared: 0, completed: 1, check: 2, qc: 3 };
+    const typeOrder: Record<OrderHistoryEventType, number> = {
+        prepared: 0,
+        completed: 1,
+        check: 2,
+        qc: 3,
+    };
     return events.sort(
-        (a, b) => Date.parse(a.at) - Date.parse(b.at) || typeOrder[a.type] - typeOrder[b.type],
+        (a, b) =>
+            Date.parse(a.at) - Date.parse(b.at) ||
+            typeOrder[a.type] - typeOrder[b.type],
     );
 }

@@ -7,10 +7,16 @@ jest.mock("fs", () => {
     return {
         ...actual,
         readFileSync: jest.fn((...args: any[]) => {
-            if (typeof args[0] === "string" && args[0].includes("country-codes.json")) {
+            if (
+                typeof args[0] === "string" &&
+                args[0].includes("country-codes.json")
+            ) {
                 return JSON.stringify({});
             }
-            if (typeof args[0] === "string" && args[0].includes("label-type-config.json")) {
+            if (
+                typeof args[0] === "string" &&
+                args[0].includes("label-type-config.json")
+            ) {
                 return JSON.stringify([]);
             }
             throw new Error("ENOENT: no such file or directory");
@@ -20,7 +26,11 @@ jest.mock("fs", () => {
     };
 });
 
-import { generateEzpl, generateZpl, LabelRow } from "../../services/labelPrintingService";
+import {
+    generateEzpl,
+    generateZpl,
+    LabelRow,
+} from "../../services/labelPrintingService";
 
 const baseRow: LabelRow = {
     labelType: "section",
@@ -97,7 +107,7 @@ describe("generateZpl — primary (full) label", () => {
         expect(zpl).toContain("^FD Co^FS");
     });
 
-    it("omits the weight field when weight is \"0\"", () => {
+    it('omits the weight field when weight is "0"', () => {
         const noWeight = { ...baseRow, weight: "0" };
         const zpl = generateZpl(noWeight, "aktualniCMD", DPI).toString("ascii");
         expect(zpl).not.toContain("kg^FS");
@@ -106,7 +116,9 @@ describe("generateZpl — primary (full) label", () => {
 
 describe("generateZpl — simple (aktualniCMDinter) label", () => {
     it("has no barcode fields (matches the EZPL simple block)", () => {
-        const zpl = generateZpl(baseRow, "aktualniCMDinter", DPI).toString("ascii");
+        const zpl = generateZpl(baseRow, "aktualniCMDinter", DPI).toString(
+            "ascii",
+        );
         expect(zpl).not.toContain("^B3");
         expect(zpl).toContain("INTERNAL PURPOSE");
     });
@@ -125,7 +137,8 @@ describe("generateZpl — outside-EU addendum", () => {
 describe("project number on the delivery labels", () => {
     const nonEu = { ...baseRow, countryAddress: "US New York" };
     // Same font and size as the sales order line (E, 2x2), in the top-right box.
-    const salesOrderSize = (zpl: string) => zpl.match(/\^FO22,164(\^A0N,\d+,\d+)/)?.[1];
+    const salesOrderSize = (zpl: string) =>
+        zpl.match(/\^FO22,164(\^A0N,\d+,\d+)/)?.[1];
 
     it("prints the project number as Z253065 on the full and outside-EU labels, sized like the sales order", () => {
         const zpl = generateZpl(nonEu, "aktualniCMD", DPI).toString("ascii");
@@ -139,18 +152,30 @@ describe("project number on the delivery labels", () => {
     });
 
     it("adds the Z when the CSV's project number comes without it", () => {
-        const zpl = generateZpl({ ...baseRow, orderNumber: "253065" }, "aktualniCMD", DPI).toString("ascii");
+        const zpl = generateZpl(
+            { ...baseRow, orderNumber: "253065" },
+            "aktualniCMD",
+            DPI,
+        ).toString("ascii");
         expect(zpl).toContain("^FDZ253065^FS");
     });
 
     it("leaves the simple label as it was (it already has 253065_020)", () => {
-        expect(generateZpl(baseRow, "aktualniCMDinter", DPI).toString("ascii")).not.toContain("^FO260,38");
-        expect(generateEzpl(baseRow, "aktualniCMDinter").toString("latin1")).not.toContain("AE,260,38");
+        expect(
+            generateZpl(baseRow, "aktualniCMDinter", DPI).toString("ascii"),
+        ).not.toContain("^FO260,38");
+        expect(
+            generateEzpl(baseRow, "aktualniCMDinter").toString("latin1"),
+        ).not.toContain("AE,260,38");
     });
 
     it("skips the line when the CSV has no project number", () => {
         const none = { ...baseRow, orderNumber: "" };
-        expect(generateZpl(none, "aktualniCMD", DPI).toString("ascii")).not.toContain("^FO260,38");
-        expect(generateEzpl(none, "aktualniCMD").toString("latin1")).not.toContain("AE,260,38");
+        expect(
+            generateZpl(none, "aktualniCMD", DPI).toString("ascii"),
+        ).not.toContain("^FO260,38");
+        expect(
+            generateEzpl(none, "aktualniCMD").toString("latin1"),
+        ).not.toContain("AE,260,38");
     });
 });

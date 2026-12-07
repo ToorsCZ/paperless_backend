@@ -32,8 +32,7 @@ import fs from "fs";
 import path from "path";
 import { getPartIds, isKnownPtlPart, OrderFileItem } from "./motorOrderService";
 
-const PICKBYLIGHT_BASE =
-    process.env.PICKBYLIGHT_BASE_PATH || "D:\\PickByLight";
+const PICKBYLIGHT_BASE = process.env.PICKBYLIGHT_BASE_PATH || "D:\\PickByLight";
 
 // The prep queue only ever needs to find Hardware orders that have already
 // been produced (they're archived to HISTORY\OK once done), so unlike
@@ -86,9 +85,12 @@ function parseHardwareType(id: string | undefined): string | null {
  * hardware type are used. If that file can't be read, the next newest is
  * tried. More than one match is logged, listing every candidate.
  */
-export function resolveHardwareOrders(
-    pairs: { salesOrder: string | null | undefined; position: string | null | undefined }[],
-): Map<string, HardwareOrderInfo> {
+export async function resolveHardwareOrders(
+    pairs: {
+        salesOrder: string | null | undefined;
+        position: string | null | undefined;
+    }[],
+): Promise<Map<string, HardwareOrderInfo>> {
     const result = new Map<string, HardwareOrderInfo>();
 
     const wanted = new Set<string>();
@@ -98,39 +100,60 @@ export function resolveHardwareOrders(
     }
     if (wanted.size === 0) return result;
 
-    // 1. Collect every matching file per pair, with its creation time.
-    const candidates = new Map<string, { filePath: string; productOrderFromName: string; createdMs: number }[]>();
-    for (const typeDir of PRODUCED_TYPE_DIRS) {
-        const dir = historyProducedDir(typeDir);
-        let entries: string[];
-        try {
-            entries = fs.readdirSync(dir);
-        } catch (err: any) {
-            console.warn(`[HARDWARE] Could not list ${dir}: ${err.message}`);
-            continue;
-        }
-
-        for (const filename of entries) {
-            const match = HARDWARE_FILENAME_PATTERN.exec(filename);
-            if (!match) continue;
-            const [, salesOrder, position, productOrderFromName] = match;
-            const key = `${salesOrder}::${position}`;
-            if (!wanted.has(key)) continue;
-
-            const filePath = path.join(dir, filename);
-            let createdMs = 0;
+    // 1. Collect every matching file per pair, with its creation time. All
+    // async — these folders live on a network share and this runs inside
+    // HTTP requests (the prep label), so a slow share must not block the
+    // event loop.
+    const found = await Promise.all(
+        PRODUCED_TYPE_DIRS.map(async (typeDir) => {
+            const dir = historyProducedDir(typeDir);
+            let entries: string[];
             try {
-                const stat = fs.statSync(filePath);
-                // birthtime is the real creation time on Windows/NTFS; some
-                // filesystems don't report one (0), so fall back to mtime.
-                createdMs = stat.birthtimeMs || stat.mtimeMs;
+                entries = await fs.promises.readdir(dir);
             } catch (err: any) {
-                console.warn(`[HARDWARE] Could not stat ${filePath}: ${err.message}`);
+                console.warn(
+                    `[HARDWARE] Could not list ${dir}: ${err.message}`,
+                );
+                return [];
             }
-            const list = candidates.get(key) ?? [];
-            list.push({ filePath, productOrderFromName: productOrderFromName!, createdMs });
-            candidates.set(key, list);
-        }
+            const matches = entries.flatMap((filename) => {
+                const match = HARDWARE_FILENAME_PATTERN.exec(filename);
+                if (!match || !wanted.has(`${match[1]}::${match[2]}`))
+                    return [];
+                return [
+                    {
+                        key: `${match[1]}::${match[2]}`,
+                        filePath: path.join(dir, filename),
+                        productOrderFromName: match[3]!,
+                    },
+                ];
+            });
+            return Promise.all(
+                matches.map(async (m) => {
+                    let createdMs = 0;
+                    try {
+                        const stat = await fs.promises.stat(m.filePath);
+                        // birthtime is the real creation time on Windows/NTFS; some
+                        // filesystems don't report one (0), so fall back to mtime.
+                        createdMs = stat.birthtimeMs || stat.mtimeMs;
+                    } catch (err: any) {
+                        console.warn(
+                            `[HARDWARE] Could not stat ${m.filePath}: ${err.message}`,
+                        );
+                    }
+                    return { ...m, createdMs };
+                }),
+            );
+        }),
+    );
+    const candidates = new Map<
+        string,
+        { filePath: string; productOrderFromName: string; createdMs: number }[]
+    >();
+    for (const c of found.flat()) {
+        const list = candidates.get(c.key) ?? [];
+        list.push(c);
+        candidates.set(c.key, list);
     }
 
     // 2. Per pair, take the newest file that can actually be read.
@@ -139,11 +162,19 @@ export function resolveHardwareOrders(
         if (list.length > 1) {
             console.warn(
                 `[HARDWARE] ${list.length} order files for ${key} — using the newest: ` +
-                    list.map((c) => `${path.basename(c.filePath)} (${new Date(c.createdMs).toISOString()})`).join(", "),
+                    list
+                        .map(
+                            (c) =>
+                                `${path.basename(c.filePath)} (${new Date(c.createdMs).toISOString()})`,
+                        )
+                        .join(", "),
             );
         }
         for (const candidate of list) {
-            const info = readHardwareOrderFile(candidate.filePath, candidate.productOrderFromName);
+            const info = await readHardwareOrderFile(
+                candidate.filePath,
+                candidate.productOrderFromName,
+            );
             if (info) {
                 result.set(key, info);
                 break;
@@ -154,12 +185,18 @@ export function resolveHardwareOrders(
     return result;
 }
 
-function readHardwareOrderFile(filePath: string, productOrderFromName: string): HardwareOrderInfo | null {
+async function readHardwareOrderFile(
+    filePath: string,
+    productOrderFromName: string,
+): Promise<HardwareOrderInfo | null> {
     try {
         // Strip a UTF-8 BOM if present — the production system writes these
         // order files with one (see motorOrderService's readOrderFile, which
         // reads the equivalent Motor files).
-        const raw = fs.readFileSync(filePath, "utf-8").replace(/^﻿/, "");
+        const raw = (await fs.promises.readFile(filePath, "utf-8")).replace(
+            /^﻿/,
+            "",
+        );
         const parsed = JSON.parse(raw) as {
             id?: string;
             productOrder?: string;
@@ -173,15 +210,22 @@ function readHardwareOrderFile(filePath: string, productOrderFromName: string): 
         // every item is treated as needing manual prep rather than silently
         // hiding the whole checklist.
         const nonPtlItems =
-            partIds.size === 0 ? items : items.filter((item) => !isKnownPtlPart(partIds, item.itemID));
+            partIds.size === 0
+                ? items
+                : items.filter((item) => !isKnownPtlPart(partIds, item.itemID));
         return {
             productOrder: parsed.productOrder || productOrderFromName,
             hardwareType: parseHardwareType(parsed.id),
             nonPtlItems,
-            quantity: Number(parsed.quantity) >= 1 ? Math.floor(Number(parsed.quantity)) : null,
+            quantity:
+                Number(parsed.quantity) >= 1
+                    ? Math.floor(Number(parsed.quantity))
+                    : null,
         };
     } catch (err: any) {
-        console.error(`[HARDWARE] Could not read/parse ${path.basename(filePath)}: ${err.message}`);
+        console.error(
+            `[HARDWARE] Could not read/parse ${path.basename(filePath)}: ${err.message}`,
+        );
         return null;
     }
 }

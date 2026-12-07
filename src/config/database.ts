@@ -1,153 +1,86 @@
 import knex, { Knex } from "knex";
 
-let db: Knex | null = null;
-let initPromise: Promise<Knex> | null = null;
-
-// ─── Masterplan DB (read-only, no schema setup needed) ────────────────────────
-// Same server as the main paperless DB; only the database name differs.
-// The Masterplan database is external — we never create or migrate tables in
-// it, so getMasterplanDb() just creates a connection and returns it, with no
-// setupDatabase() equivalent.
-let masterplanDb: Knex | null = null;
-let masterplanInitPromise: Promise<Knex> | null = null;
-
-export const getMasterplanDb = async (): Promise<Knex> => {
-    if (masterplanDb) return masterplanDb;
-    if (!masterplanInitPromise) {
-        masterplanInitPromise = (async () => {
-            const dbName = process.env.MASTERPLAN_DB_NAME;
-            if (!dbName) {
-                throw new Error(
-                    "[MASTERPLAN] MASTERPLAN_DB_NAME is not set — cannot connect to the Masterplan database. " +
-                        "Set it in .env to the name of the Masterplan PostgreSQL database on the same server.",
-                );
-            }
-            const instance = knex({
-                client: "pg",
-                connection: {
-                    host: process.env.PG_HOST || "localhost",
-                    port: parseInt(process.env.PG_PORT || "5432", 10),
-                    database: dbName,
-                    user: process.env.PG_USER || "postgres",
-                    password: process.env.PG_PASSWORD || "",
-                },
-                pool: { min: 0, max: 5 },
-            });
-            // Verify connectivity immediately rather than failing silently on
-            // the first real query. If the DB is unreachable we log a clear
-            // warning but don't crash the server — lock checks will just
-            // default to unlocked (fail open) until it becomes reachable.
-            try {
-                await instance.raw("SELECT 1");
-                console.log(
-                    `[MASTERPLAN] Connected to Masterplan database "${dbName}" on ${process.env.PG_HOST || "localhost"}`,
-                );
-            } catch (err: any) {
-                console.error(
-                    `[MASTERPLAN] Could not connect to Masterplan database "${dbName}": ${err.message}. ` +
-                        "Lock checks will default to unlocked until the connection is restored.",
-                );
-            }
-            masterplanDb = instance;
-            return instance;
-        })();
-    }
-    return masterplanInitPromise;
-};
-
-// ─── Norms DB (read-only, same server) ───────────────────────────────────────
-// Used to look up production order numbers (vyr_obj) for prep labels.
-// Query path: txtfiles (zakazka + prodejni_objednavka + pozice → id)
-//           → konfiguratory (id_txtfile → vyr_obj)
-let normsDb: Knex | null = null;
-let normsInitPromise: Promise<Knex> | null = null;
-
-export const getNormsDb = async (): Promise<Knex> => {
-    if (normsDb) return normsDb;
-    if (!normsInitPromise) {
-        normsInitPromise = (async () => {
-            const dbName = process.env.NORMS_DB_NAME;
-            if (!dbName) {
-                throw new Error(
-                    "[NORMS] NORMS_DB_NAME is not set — cannot look up production order numbers. " +
-                        "Set it in .env to the name of the Norms PostgreSQL database on the same server.",
-                );
-            }
-            const instance = knex({
-                client: "pg",
-                connection: {
-                    host: process.env.PG_HOST || "localhost",
-                    port: parseInt(process.env.PG_PORT || "5432", 10),
-                    database: dbName,
-                    user: process.env.PG_USER || "postgres",
-                    password: process.env.PG_PASSWORD || "",
-                },
-                pool: { min: 0, max: 5 },
-            });
-            try {
-                await instance.raw("SELECT 1");
-                console.log(
-                    `[NORMS] Connected to Norms database "${dbName}" on ${process.env.PG_HOST || "localhost"}`,
-                );
-            } catch (err: any) {
-                console.error(
-                    `[NORMS] Could not connect to Norms database "${dbName}": ${err.message}. ` +
-                        "Production order numbers will be omitted from prep labels until the connection is restored.",
-                );
-            }
-            normsDb = instance;
-            return instance;
-        })();
-    }
-    return normsInitPromise;
-};
-
-export async function insertGetId<T extends Record<string, any>>(
-    targetDb: Knex,
-    table: string,
-    data: T,
-    idColumn: keyof T & string = "id" as any,
-): Promise<number> {
-    const result = await targetDb(table).insert(data).returning(idColumn);
-    const row = result[0];
-    if (typeof row === "number") return row;
-    if (row && typeof row === "object" && idColumn in row)
-        return Number(row[idColumn]);
-    throw new Error(`insertGetId: could not determine ${String(idColumn)}`);
+// Every database lives on the same PostgreSQL server; only the name differs.
+function connect(database: string, poolMax: number): Knex {
+    return knex({
+        client: "pg",
+        connection: {
+            host: process.env.PG_HOST || "localhost",
+            port: parseInt(process.env.PG_PORT || "5432", 10),
+            database,
+            user: process.env.PG_USER || "postgres",
+            password: process.env.PG_PASSWORD || "",
+        },
+        pool: { min: 0, max: poolMax },
+    });
 }
 
-export const getDb = async () => {
-    if (db) return db;
-
-    // Multiple callers can race to initialize on startup (index.ts's
-    // initDb() plus pollWorkstations/runArchivalSweep/checkForNewPlan all
-    // call getDb() independently from the listen() callback). Without this
-    // guard, a second caller could see `db` truthy the instant `knex(...)`
-    // is constructed below — before setupDatabase() has actually finished
-    // creating tables — and start querying tables that don't exist yet.
-    // Sharing one in-flight init promise means every concurrent caller
-    // waits for the SAME full setup instead of racing ahead of it.
-    if (!initPromise) {
-        initPromise = (async () => {
-            const instance = knex({
-                client: "pg",
-                connection: {
-                    host: process.env.PG_HOST || "localhost",
-                    port: parseInt(process.env.PG_PORT || "5432", 10),
-                    database: process.env.PG_DATABASE || "paperless",
-                    user: process.env.PG_USER || "postgres",
-                    password: process.env.PG_PASSWORD || "",
-                },
-                pool: { min: 0, max: 10 },
-            });
-            await setupDatabase(instance);
-            db = instance;
+/**
+ * Lazy getter for an external, read-only database (we never create or
+ * migrate tables in it). Connectivity is verified once up front so an
+ * unreachable DB is logged clearly instead of failing silently on the first
+ * real query — but it doesn't crash the server; callers fail open.
+ */
+function externalDb(
+    envVar: string,
+    tag: string,
+    purpose: string,
+    whileDown: string,
+) {
+    let initPromise: Promise<Knex> | null = null;
+    return (): Promise<Knex> =>
+        (initPromise ??= (async () => {
+            const dbName = process.env[envVar];
+            if (!dbName) {
+                throw new Error(
+                    `[${tag}] ${envVar} is not set — ${purpose}. ` +
+                        `Set it in .env to the name of the ${tag} PostgreSQL database on the same server.`,
+                );
+            }
+            const instance = connect(dbName, 5);
+            try {
+                await instance.raw("SELECT 1");
+                console.log(
+                    `[${tag}] Connected to database "${dbName}" on ${process.env.PG_HOST || "localhost"}`,
+                );
+            } catch (err: any) {
+                console.error(
+                    `[${tag}] Could not connect to database "${dbName}": ${err.message}. ${whileDown}`,
+                );
+            }
             return instance;
-        })();
-    }
+        })());
+}
 
-    return initPromise;
-};
+// Masterplan — order lock flags (vyroba.tisk_zamcen).
+export const getMasterplanDb = externalDb(
+    "MASTERPLAN_DB_NAME",
+    "MASTERPLAN",
+    "cannot connect to the Masterplan database",
+    "Lock checks will default to unlocked until the connection is restored.",
+);
+
+// Norms — production order numbers (vyr_obj) for prep labels.
+// Query path: txtfiles (zakazka + prodejni_objednavka + pozice → id)
+//           → konfiguratory (id_txtfile → vyr_obj)
+export const getNormsDb = externalDb(
+    "NORMS_DB_NAME",
+    "NORMS",
+    "cannot look up production order numbers",
+    "Production order numbers will be omitted from prep labels until the connection is restored.",
+);
+
+// One shared in-flight init promise: several callers race to initialize on
+// startup (index.ts's initDb() plus every poller), and none may query
+// before setupDatabase() has finished creating the tables.
+let initPromise: Promise<Knex> | null = null;
+
+export const getDb = (): Promise<Knex> =>
+    (initPromise ??= (async () => {
+        const instance = connect(process.env.PG_DATABASE || "paperless", 10);
+        await setupDatabase(instance);
+        return instance;
+    })());
 
 const setupDatabase = async (targetDb: Knex) => {
     // 1. documents table
@@ -261,28 +194,6 @@ const setupDatabase = async (targetDb: Knex) => {
             table.integer("cycle_index").notNullable().defaultTo(1);
             table.timestamp("printed_at").defaultTo(targetDb.fn.now());
         });
-    }
-
-    // 6. Migration from legacy 'queue' table
-    const hasQueue = await targetDb.schema.hasTable("queue");
-    if (hasQueue) {
-        console.log("Migrating existing queue table to documents/revisions...");
-        const rows = await targetDb("queue").select("*");
-        for (const row of rows) {
-            const docId = await insertGetId(targetDb, "documents", {
-                name: row.filename,
-                created_at: row.created_at,
-                updated_at: row.updated_at,
-            });
-            await targetDb("revisions").insert({
-                document_id: docId,
-                filename: row.filename,
-                version: row.version,
-                created_at: row.created_at,
-            });
-        }
-        await targetDb.schema.dropTable("queue");
-        console.log("Migration complete.");
     }
 
     // 7. Ensure 'annotations' column exists in 'revisions'
@@ -400,7 +311,12 @@ const setupDatabase = async (targetDb: Knex) => {
     // losing prior rows. cycle_index/total_cycles default to 1 so old rows
     // (recorded before this column existed, when every order effectively
     // had a single implicit cycle) read back consistently.
-    if (!(await targetDb.schema.hasColumn("order_preparation_log", "cycle_index"))) {
+    if (
+        !(await targetDb.schema.hasColumn(
+            "order_preparation_log",
+            "cycle_index",
+        ))
+    ) {
         await targetDb.schema.alterTable("order_preparation_log", (table) => {
             table.integer("cycle_index").notNullable().defaultTo(1);
             table.integer("total_cycles").notNullable().defaultTo(1);
@@ -595,7 +511,9 @@ const setupDatabase = async (targetDb: Knex) => {
     // losing their check status — getCheckStatusForPositions treats a NULL
     // row as still matching any workplace, so already-checked orders don't
     // appear to reset; only checks recorded from here on are truly scoped.
-    if (!(await targetDb.schema.hasColumn("order_cycle_checks", "workstation"))) {
+    if (
+        !(await targetDb.schema.hasColumn("order_cycle_checks", "workstation"))
+    ) {
         await targetDb.schema.alterTable("order_cycle_checks", (table) => {
             table.string("workstation");
         });

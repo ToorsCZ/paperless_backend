@@ -14,11 +14,14 @@ import {
     PbomSearchResult,
 } from "../services/workstationService";
 import { editedPdfDirForType } from "../config/documentTypes";
-import { handleLabelPrinting, getTriggerForWorkplace } from "../services/labelPrintingService";
+import {
+    handleLabelPrinting,
+    getTriggerForWorkplace,
+} from "../services/labelPrintingService";
 import path from "path";
 import fs from "fs";
 import axios from "axios";
-import { Readable } from "stream";
+import { Readable, pipeline } from "stream";
 
 const DOC_MANAGER_URL = process.env.DOC_MANAGER_URL || "http://tocz-app4:5200";
 const EDITED_PDF_PATH = process.env.EDITED_PDF_PATH || "";
@@ -87,7 +90,10 @@ async function resolveDocumentStream(
 // it's in the dedicated current_order_id column or only embedded in the
 // current_order_data JSON blob (see handleOrderUpdate's comment on why
 // both can happen).
-function extractOrderId(ws: { current_order_id: string | null; current_order_data: string | null }): string | null {
+function extractOrderId(ws: {
+    current_order_id: string | null;
+    current_order_data: string | null;
+}): string | null {
     if (ws.current_order_id) return ws.current_order_id;
     if (ws.current_order_data) {
         try {
@@ -108,7 +114,10 @@ export const getWorkstations = async (req: Request, res: Response) => {
         // Group currently-occupied stations by the order they're pointing
         // at, so multiple stations concurrently working the same order
         // (batch orders) can be resolved together.
-        const occupiedByOrderId = new Map<string, { ws: any; seq: number | null }[]>();
+        const occupiedByOrderId = new Map<
+            string,
+            { ws: any; seq: number | null }[]
+        >();
         for (const ws of workstations) {
             const orderId = extractOrderId(ws);
             if (!orderId) continue;
@@ -120,7 +129,10 @@ export const getWorkstations = async (req: Request, res: Response) => {
         // Per-station cycle_index/total_cycles, keyed by workstations.id.
         // Filled precisely where possible (see below), falling back to
         // order_cycle_state's single order-wide value otherwise.
-        const cycleByStationId = new Map<number, { cycle_index: number; total_cycles: number }>();
+        const cycleByStationId = new Map<
+            number,
+            { cycle_index: number; total_cycles: number }
+        >();
 
         // Fallback source: order_cycle_state holds one (monotonically
         // advancing — see handleOrderUpdate) cycle_index per order_id, used
@@ -144,9 +156,14 @@ export const getWorkstations = async (req: Request, res: Response) => {
                 // finished before this station's poll caught up.
                 const inFlight = await getInFlightCyclesForOrder(orderId);
                 const cycle =
-                    inFlight.length === 1 ? inFlight[0]!
-                    : fallback ? { cycleIndex: fallback.cycle_index, totalCycles: fallback.total_cycles }
-                    : { cycleIndex: 1, totalCycles: 1 };
+                    inFlight.length === 1
+                        ? inFlight[0]!
+                        : fallback
+                          ? {
+                                cycleIndex: fallback.cycle_index,
+                                totalCycles: fallback.total_cycles,
+                            }
+                          : { cycleIndex: 1, totalCycles: 1 };
                 cycleByStationId.set(occupants[0]!.ws.id, {
                     cycle_index: cycle.cycleIndex,
                     total_cycles: cycle.totalCycles,
@@ -167,7 +184,9 @@ export const getWorkstations = async (req: Request, res: Response) => {
             const allParsed = occupants.every((o) => o.seq !== null);
 
             if (allParsed && inFlight.length === occupants.length) {
-                const sortedOccupants = [...occupants].sort((a, b) => (a.seq as number) - (b.seq as number));
+                const sortedOccupants = [...occupants].sort(
+                    (a, b) => (a.seq as number) - (b.seq as number),
+                );
                 // inFlight is ascending (oldest/lowest first); reverse so
                 // index 0 = newest, matching sortedOccupants[0] = front of line.
                 const sortedCyclesDesc = [...inFlight].reverse();
@@ -190,20 +209,28 @@ export const getWorkstations = async (req: Request, res: Response) => {
                 const cycle_index = fallback ? fallback.cycle_index : 1;
                 const total_cycles = fallback ? fallback.total_cycles : 1;
                 for (const occupant of occupants) {
-                    cycleByStationId.set(occupant.ws.id, { cycle_index, total_cycles });
+                    cycleByStationId.set(occupant.ws.id, {
+                        cycle_index,
+                        total_cycles,
+                    });
                 }
             }
         }
 
         const parsed = workstations.map((ws: any) => ({
             ws,
-            order: ws.current_order_data ? JSON.parse(ws.current_order_data) : null,
+            order: ws.current_order_data
+                ? JSON.parse(ws.current_order_data)
+                : null,
         }));
         // The station's current order locked in Masterplan → the app warns.
         const lockedKeys = await fetchLockedKeys(
             parsed
                 .filter((p: any) => p.order?.projectNumber && p.order?.position)
-                .map((p: any) => ({ project_number: String(p.order.projectNumber), position: String(p.order.position) })),
+                .map((p: any) => ({
+                    project_number: String(p.order.projectNumber),
+                    position: String(p.order.position),
+                })),
         );
 
         const result = parsed.map(({ ws, order }: any) => {
@@ -211,7 +238,9 @@ export const getWorkstations = async (req: Request, res: Response) => {
             return {
                 ...ws,
                 current_order_data: order,
-                locked: !!order && lockedKeys.has(`${order.projectNumber}::${order.position}`),
+                locked:
+                    !!order &&
+                    lockedKeys.has(`${order.projectNumber}::${order.position}`),
                 // Stations with no current order (or that fell through
                 // every lookup above) default to 1/1.
                 cycle_index: cycle ? cycle.cycle_index : 1,
@@ -380,16 +409,24 @@ export const searchPbomHandler = async (req: Request, res: Response) => {
 // The workplaces whose box labels the admin can reprint.
 const REPRINT_WORKPLACES = ["Hardware", "Motor"];
 
-async function startedDoors(salesOrder: string, position: string, workplace: string) {
+async function startedDoors(
+    salesOrder: string,
+    position: string,
+    workplace: string,
+) {
     const db = await getDb();
     const starts = await db("workstation_log")
         .whereRaw("order_snapshot::json->>'salesOrder' = ?", [salesOrder])
-        .andWhereRaw("ltrim(order_snapshot::json->>'position', '0') = ltrim(?, '0')", [position])
+        .andWhereRaw(
+            "ltrim(order_snapshot::json->>'position', '0') = ltrim(?, '0')",
+            [position],
+        )
         .andWhere("workstation_name", workplace)
         .orderBy("id", "desc")
         .select("order_snapshot", "cycle_index", "total_cycles", "created_at");
     const byCycle = new Map<number, (typeof starts)[number]>();
-    for (const s of starts) if (!byCycle.has(s.cycle_index)) byCycle.set(s.cycle_index, s);
+    for (const s of starts)
+        if (!byCycle.has(s.cycle_index)) byCycle.set(s.cycle_index, s);
 
     const doors = [];
     for (const cycle of [...byCycle.keys()].sort((a, b) => a - b)) {
@@ -412,19 +449,30 @@ async function startedDoors(salesOrder: string, position: string, workplace: str
     return doors;
 }
 
-const publicDoor = ({ order: _order, ...door }: Awaited<ReturnType<typeof startedDoors>>[number]) => door;
+const publicDoor = ({
+    order: _order,
+    ...door
+}: Awaited<ReturnType<typeof startedDoors>>[number]) => door;
 
 /** Admin: which doors of an order started, and how many labels each printed. */
 export const getOrderLabelStatus = async (req: Request, res: Response) => {
     const { salesOrder, position, workplace = "Hardware" } = req.query;
     if (typeof salesOrder !== "string" || typeof position !== "string") {
-        return res.status(400).json({ error: "salesOrder and position are required" });
+        return res
+            .status(400)
+            .json({ error: "salesOrder and position are required" });
     }
     if (!REPRINT_WORKPLACES.includes(String(workplace))) {
-        return res.status(400).json({ error: `workplace must be one of: ${REPRINT_WORKPLACES.join(", ")}` });
+        return res.status(400).json({
+            error: `workplace must be one of: ${REPRINT_WORKPLACES.join(", ")}`,
+        });
     }
     try {
-        const doors = await startedDoors(salesOrder.trim(), position.trim(), String(workplace));
+        const doors = await startedDoors(
+            salesOrder.trim(),
+            position.trim(),
+            String(workplace),
+        );
         res.json({ doors: doors.map(publicDoor) });
     } catch (error) {
         console.error("Error reading label status:", error);
@@ -443,19 +491,38 @@ export const getOrderLabelStatus = async (req: Request, res: Response) => {
  * documentation or workstation state.
  */
 export const reprintOrderLabels = async (req: Request, res: Response) => {
-    const { salesOrder, position, workplace = "Hardware", force = false, cycles } = req.body;
+    const {
+        salesOrder,
+        position,
+        workplace = "Hardware",
+        force = false,
+        cycles,
+    } = req.body;
     if (!salesOrder || !position) {
-        return res.status(400).json({ error: "salesOrder and position are required" });
+        return res
+            .status(400)
+            .json({ error: "salesOrder and position are required" });
     }
     if (!REPRINT_WORKPLACES.includes(String(workplace))) {
-        return res.status(400).json({ error: `workplace must be one of: ${REPRINT_WORKPLACES.join(", ")}` });
+        return res.status(400).json({
+            error: `workplace must be one of: ${REPRINT_WORKPLACES.join(", ")}`,
+        });
     }
     try {
-        const all = await startedDoors(String(salesOrder).trim(), String(position).trim(), String(workplace));
-        const wanted = Array.isArray(cycles) && cycles.length ? new Set(cycles.map(Number)) : null;
+        const all = await startedDoors(
+            String(salesOrder).trim(),
+            String(position).trim(),
+            String(workplace),
+        );
+        const wanted =
+            Array.isArray(cycles) && cycles.length
+                ? new Set(cycles.map(Number))
+                : null;
         const doors = wanted ? all.filter((d) => wanted.has(d.cycle)) : all;
         if (doors.length === 0) {
-            return res.status(404).json({ error: `No ${workplace} door of ${salesOrder}/${position} has started yet` });
+            return res.status(404).json({
+                error: `No ${workplace} door of ${salesOrder}/${position} has started yet`,
+            });
         }
 
         const results = [];
@@ -471,13 +538,21 @@ export const reprintOrderLabels = async (req: Request, res: Response) => {
                     totalCycles: door.totalCycles,
                     _id: `reprint:${door.order._id}:${door.cycle}`,
                     datetime: new Date().toISOString(),
-                    action: getTriggerForWorkplace(door.order.workplace) as OrderUpdate["action"],
+                    action: getTriggerForWorkplace(
+                        door.order.workplace,
+                    ) as OrderUpdate["action"],
                 },
                 { qrSticker: false, force: !!force },
             );
             const db = await getDb();
-            const after = await db("label_print_log").where({ order_id: door.order._id, cycle_index: door.cycle }).count("* as n").first();
-            results.push({ cycle: door.cycle, printed: Number(after?.n ?? 0) - door.printed });
+            const after = await db("label_print_log")
+                .where({ order_id: door.order._id, cycle_index: door.cycle })
+                .count("* as n")
+                .first();
+            results.push({
+                cycle: door.cycle,
+                printed: Number(after?.n ?? 0) - door.printed,
+            });
         }
         res.json({ results });
     } catch (error) {
@@ -487,17 +562,32 @@ export const reprintOrderLabels = async (req: Request, res: Response) => {
 };
 
 /** Prints (or reprints) an order's doc_manager documentation — see printOrderDocuments. */
-export const printOrderDocumentsHandler = async (req: Request, res: Response) => {
+export const printOrderDocumentsHandler = async (
+    req: Request,
+    res: Response,
+) => {
     const { projectNumber, position } = req.body;
     if (!projectNumber || !position) {
-        return res.status(400).json({ error: "projectNumber and position are required" });
+        return res
+            .status(400)
+            .json({ error: "projectNumber and position are required" });
     }
     try {
-        const locked = await fetchLockedKeys([{ project_number: String(projectNumber), position: String(position) }]);
+        const locked = await fetchLockedKeys([
+            {
+                project_number: String(projectNumber),
+                position: String(position),
+            },
+        ]);
         if (locked.size > 0) {
-            return res.status(409).json({ error: "Order is locked for printing" });
+            return res
+                .status(409)
+                .json({ error: "Order is locked for printing" });
         }
-        const found = await printOrderDocuments(String(projectNumber), String(position));
+        const found = await printOrderDocuments(
+            String(projectNumber),
+            String(position),
+        );
         res.json({ found });
     } catch (error) {
         console.error("Error printing order documents:", error);
@@ -509,7 +599,9 @@ export const resolveScanHandler = async (req: Request, res: Response) => {
     const { code } = req.query;
 
     if (!code) {
-        return res.status(400).json({ error: "code query parameter is required" });
+        return res
+            .status(400)
+            .json({ error: "code query parameter is required" });
     }
 
     try {
@@ -517,37 +609,6 @@ export const resolveScanHandler = async (req: Request, res: Response) => {
         res.json(await annotateWithLockStatus(results));
     } catch (error) {
         console.error("Error resolving scanned code:", error);
-        res.status(500).json({ error: "Internal server error" });
-    }
-};
-
-export const getWorkstationLog = async (req: Request, res: Response) => {
-    try {
-        const db = await getDb();
-        const { workstation, limit } = req.query;
-
-        let query = db("workstation_log").orderBy("created_at", "desc");
-
-        if (workstation) {
-            query = query.where({ workstation_name: workstation as string });
-        }
-
-        if (limit) {
-            query = query.limit(parseInt(limit as string, 10));
-        }
-
-        const logs = await query;
-
-        const result = logs.map((log: any) => ({
-            ...log,
-            order_snapshot: log.order_snapshot
-                ? JSON.parse(log.order_snapshot)
-                : null,
-        }));
-
-        res.json(result);
-    } catch (error) {
-        console.error("Error fetching workstation log:", error);
         res.status(500).json({ error: "Internal server error" });
     }
 };
@@ -566,7 +627,13 @@ export const renderDocument = async (req: Request, res: Response) => {
             "Content-Disposition",
             `inline; filename="${result.filename}"`,
         );
-        result.stream.pipe(res);
+        // pipeline, not pipe: a doc_manager/file stream erroring mid-transfer
+        // would otherwise be an unhandled 'error' event — an uncaught
+        // exception that index.ts turns into process.exit(1).
+        pipeline(result.stream, res, (err) => {
+            if (err)
+                console.error(`Error streaming document ${id}:`, err.message);
+        });
     } catch (error) {
         console.error("Error rendering document:", error);
         res.status(500).json({ error: "Internal server error" });

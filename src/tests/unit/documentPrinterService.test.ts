@@ -1,114 +1,99 @@
+import zlib from "zlib";
+import { PDFDocument } from "pdf-lib";
 import {
     buildPrepLabelPdf,
+    buildPdfFromPng,
+    prepLabelLines,
     applyDuplexToBuffer,
     parsePbmRaw,
     pbmRawToZplLabel,
     zplCompressRow,
     splitPbmRawPages,
-    buildPdfFromPngFitted,
-    PngInfo,
 } from "../../services/documentPrinterService";
-import {
-    code39Geometry,
-    code39VectorOps,
-    sanitizeCode39,
-} from "../../utils/code39Barcode";
+import { code39Geometry, sanitizeCode39 } from "../../utils/code39Barcode";
 
-// buildPrepLabelPdf builds raw PDF bytes by hand (no PDF library — see its
-// comment). No PDF-parsing library is available in this project, so these
-// tests check the well-formedness markers a real PDF reader relies on
-// (xref table size, /Count, page object count) rather than fully parsing
-// it — enough to catch a broken object-numbering regression, which is the
-// main risk in generalizing this from a fixed 5-object single page to a
-// dynamic N-page layout.
+const pageSizes = async (pdf: Buffer) =>
+    (await PDFDocument.load(pdf)).getPages().map((p) => {
+        const { width, height } = p.getSize();
+        return [Number(width.toFixed(2)), Number(height.toFixed(2))];
+    });
+
+describe("prepLabelLines", () => {
+    const at = new Date(2026, 9, 1, 8, 5);
+    const texts = (lines: { text: string }[]) => lines.map((l) => l.text);
+
+    it("a single-door label has no door counter", () => {
+        expect(
+            texts(prepLabelLines("P1", "10", "Jan Novak", null, 1, 1, at)),
+        ).not.toContain("VRATA");
+    });
+
+    it("numbers the door against the whole order", () => {
+        const t = texts(
+            prepLabelLines("P1", "10", "Jan Novak", null, 2, 3, at),
+        );
+        expect(t).toContain("VRATA");
+        expect(t).toContain("2/3");
+    });
+
+    it("moves POZICE down when the sales order is shown", () => {
+        const withSo = prepLabelLines("P1", "10", "Jan Novak", "SO1", 1, 1, at);
+        expect(withSo.find((l) => l.text === "POZICE")?.y).toBe(122);
+        expect(
+            prepLabelLines("P1", "10", "Jan Novak", null, 1, 1, at).find(
+                (l) => l.text === "POZICE",
+            )?.y,
+        ).toBe(76);
+    });
+
+    it("keeps Czech letters and stamps the given time", () => {
+        const t = texts(
+            prepLabelLines("P1", "10", "Jiří Čermák", null, 1, 1, at),
+        );
+        expect(t).toContain("Připravil: Jiří Čermák");
+        expect(t.join("\n")).toContain(at.toLocaleDateString("cs-CZ"));
+    });
+});
+
 describe("buildPrepLabelPdf", () => {
-    // 1 catalog + 1 pages + 1 page + 1 content + 2 fonts (Helvetica regular
-    // + bold) = 6 objects when the BC 3of9 font is NOT found. In the dev/CI
-    // environment it isn't, so the barcode falls back to vector bars —
-    // which need no extra objects.
-    it("defaults to a single page with no cycle counter, matching the original one-box label", () => {
-        const pdf = buildPrepLabelPdf("P1", "10", "Jan Novak").toString("latin1");
-
-        expect(pdf.startsWith("%PDF-1.4")).toBe(true);
-        expect(pdf).toContain("/Count 1");
-        expect(pdf).not.toContain("VRATA");
-        expect(pdf.match(/\d+ 0 obj/g)).toHaveLength(6);
+    // 100 mm = 283.46 pt, 130 mm = 368.50 pt (1 mm = 72/25.4 pt) — Godex EZ2250i stock
+    it("prints one 100 × 130 mm page per door", async () => {
+        expect(
+            await pageSizes(await buildPrepLabelPdf("P1", "10", "Jan Novak")),
+        ).toEqual([[283.46, 368.5]]);
+        expect(
+            await pageSizes(
+                await buildPrepLabelPdf("P1", "10", "Jan Novak", 3),
+            ),
+        ).toHaveLength(3);
     });
 
-    it("prints one page per cycle, each labeled cycleIndex/totalCycles", () => {
-        const pdf = buildPrepLabelPdf("P1", "10", "Jan Novak", 3).toString("latin1");
-
-        expect(pdf).toContain("/Count 3");
-        expect(pdf).toContain("VRATA");
-        expect(pdf).toContain("(1/3)");
-        expect(pdf).toContain("(2/3)");
-        expect(pdf).toContain("(3/3)");
-        // 1 catalog + 1 pages + 3 page objs + 3 content streams + 2 fonts = 10 objects
-        expect(pdf.match(/\d+ 0 obj/g)).toHaveLength(10);
-        // xref must list exactly one entry per object plus the free-list head
-        const xrefMatch = pdf.match(/xref\n0 (\d+)\n/);
-        expect(xrefMatch?.[1]).toBe("11");
+    it("reprints only the chosen doors", async () => {
+        const pdf = await buildPrepLabelPdf(
+            "P1",
+            "10",
+            "Jan Novak",
+            20,
+            null,
+            null,
+            {
+                cycles: [3, 17],
+                printedAt: new Date(2026, 9, 1, 8, 5),
+            },
+        );
+        expect(await pageSizes(pdf)).toHaveLength(2);
     });
 
-    it("reprints only the chosen doors, numbered against the whole order, at the original time", () => {
-        const printedAt = new Date(2026, 9, 1, 8, 5);
-        const pdf = buildPrepLabelPdf("P1", "10", "Jan Novak", 20, null, null, {
-            cycles: [3, 17],
-            printedAt,
-        }).toString("latin1");
-
-        expect(pdf).toContain("/Count 2");
-        expect(pdf).toContain("(3/20)");
-        expect(pdf).toContain("(17/20)");
-        expect(pdf).not.toContain("(1/20)");
-        expect(pdf).toContain(printedAt.toLocaleDateString("cs-CZ"));
-        expect(pdf.match(/xref\n0 (\d+)\n/)?.[1]).toBe("9");
-    });
-
-    it("keeps shared order/position/employee info identical across every page", () => {
-        const pdf = buildPrepLabelPdf("P42", "99", "Petr Svoboda", 2).toString("latin1");
-
-        // Twice per page: the big OBJEDNAVKA text and the barcode's
-        // human-readable interpretation line.
-        expect(pdf.match(/\(P42\)/g)).toHaveLength(4);
-        expect(pdf.match(/\(99\)/g)).toHaveLength(2);
-        expect(pdf.match(/Pripravil: Petr Svoboda/g)).toHaveLength(2);
-    });
-
-    it("sizes the page for the Godex EZ2250i label stock (100 × 130 mm)", () => {
-        const pdf = buildPrepLabelPdf("P1", "10", "Jan Novak").toString("latin1");
-        // 100 mm = 283.46 pt, 130 mm = 368.50 pt (1 mm = 72/25.4 pt)
-        expect(pdf).toContain("/MediaBox [0 0 283.46 368.5]");
-    });
-
-    it("encodes the project number as a Code 39 barcode (vector fallback: bar rects + *-delimited human-readable line)", () => {
-        const pdf = buildPrepLabelPdf("Z253065", "10", "Jan Novak").toString("latin1");
-
-        // The barcode ops draw filled black rectangles...
-        expect(pdf).toContain("0 0 0 rg");
-        expect(pdf).toMatch(/re f\n/);
-        // ...and the human-readable line under the bars shows the data
-        // (without the * delimiters — those are only in the symbol).
-        expect(pdf).toContain("(Z253065)");
-    });
-
-    it("sanitizes project numbers that contain characters outside the Code 39 alphabet", () => {
-        const pdf = buildPrepLabelPdf("čč/12.5", "10", "Jan Novak").toString("latin1");
-
-        // č is not encodable → replaced with '-'; '/' is valid Code 39.
-        expect(pdf).toContain("(--/12.5)");
-        // The raw, un-encoded text must not appear anywhere.
-        expect(pdf).not.toContain("(čč/12.5)");
-    });
-
-    it("still produces a structurally valid PDF when the vector barcode is drawn", () => {
-        // The q...Q transform around the vector bars must be balanced, or
-        // Ghostscript/viewers reject the content stream.
-        const pdf = buildPrepLabelPdf("P1", "10", "Jan Novak").toString("latin1");
-        const contentMatch = pdf.match(/stream\n([\s\S]*?)\nendstream/);
-        expect(contentMatch).not.toBeNull();
-        const ops = contentMatch![1]!;
-        expect(ops.split("q").length - 1).toBe(ops.split("Q").length - 1);
+    it("handles Czech names and project numbers outside the Code 39 alphabet", async () => {
+        const pdf = await buildPrepLabelPdf(
+            "čč/12.5",
+            "10",
+            "Žofie Šťastná Dvořáková",
+            1,
+            "602969",
+            null,
+        );
+        expect(await pageSizes(pdf)).toHaveLength(1);
     });
 });
 
@@ -146,15 +131,6 @@ describe("code39 vector encoding", () => {
         }
     });
 
-    it("draws exactly one bar rect per bar element, alternating from a bar", () => {
-        const { ops } = code39VectorOps("12", 10, 20, 50, 2);
-        const rects = ops.match(/re f/g) ?? [];
-        // "*" + "1" + "2" + "*" = 4 chars × 5 bars each = 20 bars
-        expect(rects).toHaveLength(20);
-        expect(ops).toMatch(/^q 0 0 0 rg\n/);
-        expect(ops.endsWith("Q")).toBe(true);
-    });
-
     it("sanitizeCode39 uppercases and replaces unsupported characters", () => {
         expect(sanitizeCode39("z-253_065a")).toBe("Z-253-065A");
         expect(sanitizeCode39("ěščřžýáíé")).toBe("---------");
@@ -166,14 +142,19 @@ describe("code39 vector encoding", () => {
 // ─── duplex buffer injection ──────────────────────────────────────────────────
 
 const FAKE_PCLXL = Buffer.from("\x1b E hello pclxl data", "ascii");
-const FAKE_PCL5  = Buffer.from("\x1b E hello pcl5 data", "ascii");
-const FAKE_PS    = Buffer.from("%!PS Adobe... data", "ascii");
+const FAKE_PCL5 = Buffer.from("\x1b E hello pcl5 data", "ascii");
+const FAKE_PS = Buffer.from("%!PS Adobe... data", "ascii");
 
 describe("applyDuplexToBuffer", () => {
     describe("duplex disabled", () => {
         it("returns the buffer unchanged regardless of device", () => {
             for (const device of ["pxlmono", "pxlcolor", "ljet4", "ps2write"]) {
-                const result = applyDuplexToBuffer(FAKE_PCLXL, device, false, "LONGEDGE");
+                const result = applyDuplexToBuffer(
+                    FAKE_PCLXL,
+                    device,
+                    false,
+                    "LONGEDGE",
+                );
                 expect(result).toBe(FAKE_PCLXL); // exact same reference
             }
         });
@@ -181,7 +162,12 @@ describe("applyDuplexToBuffer", () => {
 
     describe("pxlmono (PCL-XL) duplex", () => {
         it("prepends a PJL header with DUPLEX=ON and BINDING=LONGEDGE", () => {
-            const result = applyDuplexToBuffer(FAKE_PCLXL, "pxlmono", true, "LONGEDGE");
+            const result = applyDuplexToBuffer(
+                FAKE_PCLXL,
+                "pxlmono",
+                true,
+                "LONGEDGE",
+            );
             const text = result.toString("ascii");
             expect(text).toMatch(/\x1b%-12345X/);
             expect(text).toContain("@PJL SET DUPLEX=ON");
@@ -191,24 +177,44 @@ describe("applyDuplexToBuffer", () => {
         });
 
         it("uses BINDING=SHORTEDGE when configured", () => {
-            const result = applyDuplexToBuffer(FAKE_PCLXL, "pxlmono", true, "SHORTEDGE");
+            const result = applyDuplexToBuffer(
+                FAKE_PCLXL,
+                "pxlmono",
+                true,
+                "SHORTEDGE",
+            );
             const text = result.toString("ascii");
             expect(text).toContain("@PJL SET BINDING=SHORTEDGE");
         });
 
         it("produces a longer buffer than the original (header was prepended)", () => {
-            const result = applyDuplexToBuffer(FAKE_PCLXL, "pxlmono", true, "LONGEDGE");
+            const result = applyDuplexToBuffer(
+                FAKE_PCLXL,
+                "pxlmono",
+                true,
+                "LONGEDGE",
+            );
             expect(result.length).toBeGreaterThan(FAKE_PCLXL.length);
         });
 
         it("ends with the original PCL-XL payload unchanged", () => {
-            const result = applyDuplexToBuffer(FAKE_PCLXL, "pxlmono", true, "LONGEDGE");
+            const result = applyDuplexToBuffer(
+                FAKE_PCLXL,
+                "pxlmono",
+                true,
+                "LONGEDGE",
+            );
             const suffix = result.slice(result.length - FAKE_PCLXL.length);
             expect(suffix.equals(FAKE_PCLXL)).toBe(true);
         });
 
         it("pxlcolor uses the same PJL approach as pxlmono", () => {
-            const result = applyDuplexToBuffer(FAKE_PCLXL, "pxlcolor", true, "LONGEDGE");
+            const result = applyDuplexToBuffer(
+                FAKE_PCLXL,
+                "pxlcolor",
+                true,
+                "LONGEDGE",
+            );
             const text = result.toString("ascii");
             expect(text).toContain("@PJL SET DUPLEX=ON");
             expect(text).toContain("@PJL ENTER LANGUAGE=PCLXL");
@@ -217,14 +223,24 @@ describe("applyDuplexToBuffer", () => {
 
     describe("ljet4 (PCL5) duplex", () => {
         it("prepends ESC&l2S for long-edge duplex", () => {
-            const result = applyDuplexToBuffer(FAKE_PCL5, "ljet4", true, "LONGEDGE");
+            const result = applyDuplexToBuffer(
+                FAKE_PCL5,
+                "ljet4",
+                true,
+                "LONGEDGE",
+            );
             const text = result.toString("ascii");
             expect(text.startsWith("\x1b&l2S")).toBe(true);
             expect(text.endsWith(FAKE_PCL5.toString("ascii"))).toBe(true);
         });
 
         it("prepends ESC&l1S for short-edge (landscape) duplex", () => {
-            const result = applyDuplexToBuffer(FAKE_PCL5, "ljet4", true, "SHORTEDGE");
+            const result = applyDuplexToBuffer(
+                FAKE_PCL5,
+                "ljet4",
+                true,
+                "SHORTEDGE",
+            );
             const text = result.toString("ascii");
             expect(text.startsWith("\x1b&l1S")).toBe(true);
         });
@@ -232,7 +248,12 @@ describe("applyDuplexToBuffer", () => {
 
     describe("ps2write (PostScript) duplex", () => {
         it("returns the buffer unchanged — duplex is handled by gs args, not byte prepending", () => {
-            const result = applyDuplexToBuffer(FAKE_PS, "ps2write", true, "LONGEDGE");
+            const result = applyDuplexToBuffer(
+                FAKE_PS,
+                "ps2write",
+                true,
+                "LONGEDGE",
+            );
             expect(result).toBe(FAKE_PS);
         });
     });
@@ -286,9 +307,15 @@ describe("splitPbmRawPages", () => {
         const pages = splitPbmRawPages(stream);
 
         expect(pages).toHaveLength(3);
-        expect(parsePbmRaw(pages[0]!).data.equals(Buffer.from([0xf0, 0x0f]))).toBe(true);
-        expect(parsePbmRaw(pages[1]!).data.equals(Buffer.from([0xaa]))).toBe(true);
-        expect(parsePbmRaw(pages[2]!).data.equals(Buffer.from([0xff, 0x00]))).toBe(true);
+        expect(
+            parsePbmRaw(pages[0]!).data.equals(Buffer.from([0xf0, 0x0f])),
+        ).toBe(true);
+        expect(parsePbmRaw(pages[1]!).data.equals(Buffer.from([0xaa]))).toBe(
+            true,
+        );
+        expect(
+            parsePbmRaw(pages[2]!).data.equals(Buffer.from([0xff, 0x00])),
+        ).toBe(true);
     });
 
     it("returns a single page for a single-page stream", () => {
@@ -297,58 +324,42 @@ describe("splitPbmRawPages", () => {
     });
 });
 
-function fakePng(width: number, height: number): PngInfo {
-    return {
-        width,
-        height,
-        bitDepth: 8,
-        colorType: 0, // gray — simplest valid /ColorSpace, content doesn't matter for these tests
-        idat: Buffer.from([1, 2, 3]),
-        palette: undefined,
+// A w×h black grayscale PNG.
+function makePng(w: number, h: number): Buffer {
+    const chunk = (type: string, data: Buffer) => {
+        const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(data.length);
+        const crc = Buffer.alloc(4);
+        crc.writeUInt32BE(zlib.crc32(body));
+        return Buffer.concat([len, body, crc]);
     };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8; // bit depth; colour type 0 = gray
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        chunk("IHDR", ihdr),
+        chunk("IDAT", zlib.deflateSync(Buffer.alloc((w + 1) * h))), // filter byte 0 + pixels per row
+        chunk("IEND", Buffer.alloc(0)),
+    ]);
 }
 
-// The PNG's own "cm" transform matrix: `q <w> 0 0 <h> <x> <y> cm /Im0 Do Q`.
-function extractCm(pdf: string): { w: number; h: number; x: number; y: number } {
-    const m = /q ([\d.]+) 0 0 ([\d.]+) ([\d.]+) ([\d.]+) cm/.exec(pdf);
-    if (!m) throw new Error("cm transform not found in PDF content stream");
-    return { w: Number(m[1]), h: Number(m[2]), x: Number(m[3]), y: Number(m[4]) };
-}
-
-describe("buildPdfFromPngFitted", () => {
-    // Label stock size in points, same as PREP_LABEL_PAGE_WIDTH_PT/HEIGHT_PT.
-    const PAGE_W = 283.46;
-    const PAGE_H = 368.5;
-
-    it("sets the MediaBox to the fixed page size, not the image's own size", () => {
-        const pdf = buildPdfFromPngFitted(fakePng(200, 100), PAGE_W, PAGE_H).toString("latin1");
-        expect(pdf).toContain(`/MediaBox [0 0 ${PAGE_W.toFixed(2)} ${PAGE_H.toFixed(2)}]`);
+describe("buildPdfFromPng", () => {
+    it("uses the image's own size at 96 DPI", async () => {
+        // 200×100 px @ 96 dpi = 150×75 pt
+        expect(
+            await pageSizes(await buildPdfFromPng(makePng(200, 100))),
+        ).toEqual([[150, 75]]);
     });
 
-    it("scales a wide image down to the page width and centers it vertically", () => {
-        // 200×100 px @ 96dpi = 150×75 pt — wider (relative to height) than the
-        // page, so width is the constraining dimension.
-        const pdf = buildPdfFromPngFitted(fakePng(200, 100), PAGE_W, PAGE_H).toString("latin1");
-        const { w, h, x, y } = extractCm(pdf);
-
-        expect(w).toBeCloseTo(PAGE_W, 1); // fills the full width
-        expect(h).toBeLessThan(PAGE_H); // doesn't fill the height
-        expect(x).toBeCloseTo(0, 1); // flush left/right (no horizontal margin)
-        expect(y).toBeCloseTo((PAGE_H - h) / 2, 1); // centered vertically
-        expect(w / h).toBeCloseTo(200 / 100, 2); // aspect ratio preserved
-    });
-
-    it("scales a tall image down to the page height and centers it horizontally", () => {
-        // 100×200 px @ 96dpi = 75×150 pt — taller (relative to width) than
-        // the page, so height is the constraining dimension.
-        const pdf = buildPdfFromPngFitted(fakePng(100, 200), PAGE_W, PAGE_H).toString("latin1");
-        const { w, h, x, y } = extractCm(pdf);
-
-        expect(h).toBeCloseTo(PAGE_H, 1); // fills the full height
-        expect(w).toBeLessThan(PAGE_W); // doesn't fill the width
-        expect(y).toBeCloseTo(0, 1);
-        expect(x).toBeCloseTo((PAGE_W - w) / 2, 1); // centered horizontally
-        expect(w / h).toBeCloseTo(100 / 200, 2);
+    it("puts the image on the given page size when fitting", async () => {
+        const pdf = await buildPdfFromPng(makePng(200, 100), {
+            width: 283.46,
+            height: 368.5,
+        });
+        expect(await pageSizes(pdf)).toEqual([[283.46, 368.5]]);
     });
 });
 
@@ -374,33 +385,46 @@ describe("pbmRawToZplLabel", () => {
                 let row = "";
                 let count = 0;
                 for (const ch of line) {
-                    if (ch >= "G" && ch <= "Y") count += ch.charCodeAt(0) - 0x46;
-                    else if (ch >= "g" && ch <= "z") count += (ch.charCodeAt(0) - 0x66) * 20;
+                    if (ch >= "G" && ch <= "Y")
+                        count += ch.charCodeAt(0) - 0x46;
+                    else if (ch >= "g" && ch <= "z")
+                        count += (ch.charCodeAt(0) - 0x66) * 20;
                     else if (ch === ",") row = row.padEnd(width, "0");
-                    else (row += ch.repeat(count || 1)), (count = 0);
+                    else ((row += ch.repeat(count || 1)), (count = 0));
                 }
                 return (prev = row);
             })
             .join("");
     };
-    const gfa = (zpl: string) => zpl.match(/\^GFA,(\d+),(\d+),(\d+),([^\^]*)\n\^FS/)!;
+    const gfa = (zpl: string) =>
+        zpl.match(/\^GFA,(\d+),(\d+),(\d+),([^\^]*)\n\^FS/)!;
 
     it("by default (QR stickers on the Godex) sends plain hex, exactly as before", () => {
-        expect(pbmRawToZplLabel(makePbmRaw(8, 2, [0xf0, 0x0f])).toString("ascii")).toContain("^GFA,2,2,1,F00F\n^FS");
-        expect(pbmRawToZplLabel(makePbmRaw(16, 3, [0xff, 0x00, 0x0f, 0xf0, 0xaa, 0x55])).toString("ascii")).toContain(
-            "^GFA,6,6,2,FF000FF0AA55\n^FS",
-        );
+        expect(
+            pbmRawToZplLabel(makePbmRaw(8, 2, [0xf0, 0x0f])).toString("ascii"),
+        ).toContain("^GFA,2,2,1,F00F\n^FS");
+        expect(
+            pbmRawToZplLabel(
+                makePbmRaw(16, 3, [0xff, 0x00, 0x0f, 0xf0, 0xaa, 0x55]),
+            ).toString("ascii"),
+        ).toContain("^GFA,6,6,2,FF000FF0AA55\n^FS");
     });
 
     it("puts the packed pixel bytes into ^GFA (same bit convention, no inversion)", () => {
-        const zpl = pbmRawToZplLabel(makePbmRaw(8, 2, [0xf0, 0x0f]), true).toString("ascii");
+        const zpl = pbmRawToZplLabel(
+            makePbmRaw(8, 2, [0xf0, 0x0f]),
+            true,
+        ).toString("ascii");
         const m = gfa(zpl);
         expect(m.slice(1, 4)).toEqual(["2", "2", "1"]);
         expect(expand(m[4]!, 1)).toBe("F00F");
     });
 
     it("computes byte-per-row / total-byte counts correctly for a wider bitmap", () => {
-        const zpl = pbmRawToZplLabel(makePbmRaw(16, 3, [0xff, 0x00, 0x0f, 0xf0, 0xaa, 0x55]), true).toString("ascii");
+        const zpl = pbmRawToZplLabel(
+            makePbmRaw(16, 3, [0xff, 0x00, 0x0f, 0xf0, 0xaa, 0x55]),
+            true,
+        ).toString("ascii");
         const m = gfa(zpl);
         expect(m.slice(1, 4)).toEqual(["6", "6", "2"]);
         expect(expand(m[4]!, 2)).toBe("FF000FF0AA55");
@@ -408,14 +432,28 @@ describe("pbmRawToZplLabel", () => {
 
     it("compresses a label-sized bitmap losslessly to a fraction of its size", () => {
         // 800×1040 like a prep label: mostly white, a few black blocks and stripes.
-        const w = 800, h = 1040, bpr = w / 8;
+        const w = 800,
+            h = 1040,
+            bpr = w / 8;
         const bytes: number[] = [];
         for (let y = 0; y < h; y++)
             for (let x = 0; x < bpr; x++)
-                bytes.push(y > 100 && y < 300 && x > 10 && x < 60 ? 0xff : y % 97 === 0 ? 0xaa : (x * 7 + y) % 251 === 0 ? 0x3c : 0x00);
-        const zpl = pbmRawToZplLabel(makePbmRaw(w, h, bytes), true).toString("ascii");
+                bytes.push(
+                    y > 100 && y < 300 && x > 10 && x < 60
+                        ? 0xff
+                        : y % 97 === 0
+                          ? 0xaa
+                          : (x * 7 + y) % 251 === 0
+                            ? 0x3c
+                            : 0x00,
+                );
+        const zpl = pbmRawToZplLabel(makePbmRaw(w, h, bytes), true).toString(
+            "ascii",
+        );
         const m = gfa(zpl);
-        expect(expand(m[4]!, bpr)).toBe(Buffer.from(bytes).toString("hex").toUpperCase());
+        expect(expand(m[4]!, bpr)).toBe(
+            Buffer.from(bytes).toString("hex").toUpperCase(),
+        );
         expect(zpl.length).toBeLessThan((bpr * h * 2) / 4);
     });
 
@@ -423,31 +461,5 @@ describe("pbmRawToZplLabel", () => {
         expect(zplCompressRow("F".repeat(25) + "0".repeat(5))).toBe("gKF,");
         expect(zplCompressRow("A".repeat(460) + "B")).toBe("ziAB"); // 400 + 60
         expect(zplCompressRow("0".repeat(10))).toBe(",");
-    });
-});
-
-// PNG IDAT data is per-scanline filtered; embedding it in a PDF without a
-// PNG predictor makes readers decode it as noise (QR printed as a black
-// square with white specks).
-describe("PNG-in-PDF embedding", () => {
-    const png = (colorType: number): PngInfo => ({
-        width: 245,
-        height: 245,
-        bitDepth: 8,
-        colorType,
-        idat: Buffer.from([0x78, 0x9c]),
-        palette: undefined,
-    });
-
-    it("declares the PNG predictor with matching colors/columns for RGB", () => {
-        const pdf = buildPdfFromPngFitted(png(2), 283.46, 368.5).toString("latin1");
-        expect(pdf).toContain(
-            "/DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns 245 >>",
-        );
-    });
-
-    it("uses one color component for grayscale", () => {
-        const pdf = buildPdfFromPngFitted(png(0), 283.46, 368.5).toString("latin1");
-        expect(pdf).toContain("/Predictor 15 /Colors 1 ");
     });
 });

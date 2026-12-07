@@ -28,10 +28,16 @@
 
 import fs from "fs";
 import path from "path";
-import net from "net";
 import os from "os";
 import axios from "axios";
-import { PDFDocument, StandardFonts, rgb, pushGraphicsState, popGraphicsState, setCharacterSqueeze } from "pdf-lib";
+import {
+    PDFDocument,
+    StandardFonts,
+    rgb,
+    pushGraphicsState,
+    popGraphicsState,
+    setCharacterSqueeze,
+} from "pdf-lib";
 import { getDb } from "../config/database";
 import { OrderUpdate, motorCycleRange } from "./workstationService";
 import {
@@ -39,6 +45,7 @@ import {
     printPngFile,
     renderPngAsZplLabel,
     renderPdfToZplBuffer,
+    sendRaw,
     PREP_LABEL_PAGE_WIDTH_PT,
     PREP_LABEL_PAGE_HEIGHT_PT,
 } from "./documentPrinterService";
@@ -318,39 +325,6 @@ export function cycleFilterFromLastCycleNum(lastCycleNum: string): CycleFilter {
     return null;
 }
 
-/**
- * Matches a scanned barcode against the parametry config.
- * Mirrors the VBA: first 7 chars of barcode are matched first against scanC,
- * then scanB. The VBA iterates through ALL rows WITHOUT Exit For, so the
- * LAST match wins (allows fallback to catch-all rows at the bottom).
- * Returns null if no match found.
- */
-export function matchLabelType(barcode: string): {
-    type: string;
-    copies: number;
-    printSecondary: string;
-    cycleFilter: CycleFilter;
-} | null {
-    const prefix = barcode.slice(0, 7);
-    let result: {
-        type: string;
-        copies: number;
-        printSecondary: string;
-        cycleFilter: CycleFilter;
-    } | null = null;
-    for (const entry of parametryConfig) {
-        if (entry.scanC === prefix || entry.scanB === prefix) {
-            result = {
-                type: entry.type,
-                copies: entry.copies,
-                printSecondary: entry.printSecondary,
-                cycleFilter: cycleFilterFromLastCycleNum(entry.lastCycleNum),
-            };
-        }
-    }
-    return result;
-}
-
 // ─── types ───────────────────────────────────────────────────────────────────
 
 export interface LabelRow {
@@ -375,83 +349,26 @@ export interface LabelRow {
     deliveryCountry: string; // col 18 doruceniZeme
 }
 
-// ─── label type config (exact copy of parametry sheet) ───────────────────────
+// ─── label template ──────────────────────────────────────────────────────────
 //
-// Columns from parametry sheet (read directly from hardware.xlsm):
-//   template: aktualniCMDinter for *_hw_kr and t10_struct, aktualniCMD for all others
-//             (tiskSekundarnihoStitku = "Ne" for ALL types → no secondary block ever printed)
-//   copies:   pocetKopii column
-//   cycleFilter:
-//     null → print on every cycle  (posledniCisloPozice = None)
-//     'first' → print only on cycleIndex === 1  (posledniCisloPozice = 1)
-//     'last'  → print only on cycleIndex === totalCycles  (posledniCisloPozice = 0)
+// Copies and the cycle rule come from label-type-config.json (the parametry
+// sheet's pocetKopii / posledniCisloPozice); its tiskSekundarnihoStitku is
+// "Ne" for every type, so no secondary block is ever printed. Only the
+// template depends on the type: aktualniCMDinter for *_hw_kr and t10_struct.
+//
+// cycleFilter:
+//   null    → print on every cycle                (posledniCisloPozice = None)
+//   "first" → only on cycleIndex === 1            (posledniCisloPozice = 1)
+//   "last"  → only on cycleIndex === totalCycles  (posledniCisloPozice = 0)
 
 type CycleFilter = null | "first" | "last";
 
-interface LabelTypeConfig {
-    template: string;
-    copies: number;
-    cycleFilter: CycleFilter;
-}
-
-const LABEL_CONFIG: Record<string, LabelTypeConfig> = {
-    // labelType         template              copies  cycleFilter
-    section: { template: "aktualniCMD", copies: 4, cycleFilter: null },
-    moutings: { template: "aktualniCMD", copies: 1, cycleFilter: "last" },
-    motor: { template: "aktualniCMD", copies: 1, cycleFilter: "first" },
-    lista_motor: { template: "aktualniCMD", copies: 1, cycleFilter: "last" },
-    zavora: { template: "aktualniCMD", copies: 1, cycleFilter: "last" },
-    "Man door": { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    "man door": { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    svet_mriz: { template: "aktualniCMD", copies: 1, cycleFilter: "first" },
-    mot_prisl: { template: "aktualniCMD", copies: 1, cycleFilter: "first" },
-    t50_ram: { template: "aktualniCMD", copies: 1, cycleFilter: null },
-    t50_kri: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t51_pra: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t51_lev: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t51_pro: { template: "aktualniCMD", copies: 1, cycleFilter: null },
-    t29_kri: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t29_r_hw: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t29_mot: { template: "aktualniCMD", copies: 1, cycleFilter: "first" },
-    t21_spol: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t25_spol: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t71_md: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    rail: { template: "aktualniCMD", copies: 1, cycleFilter: null },
-    "triang. plate": {
-        template: "aktualniCMD",
-        copies: 1,
-        cycleFilter: "last",
-    },
-    "sleve profile": { template: "aktualniCMD", copies: 1, cycleFilter: null },
-    strut: { template: "aktualniCMD", copies: 1, cycleFilter: null },
-    springs: { template: "aktualniCMD", copies: 1, cycleFilter: null },
-    numbers: { template: "aktualniCMD", copies: 1, cycleFilter: "last" },
-    "rail + hw ext": { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t10_spol: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t10_hw_kr: { template: "aktualniCMDinter", copies: 1, cycleFilter: "last" },
-    t21_hw_kr: { template: "aktualniCMDinter", copies: 1, cycleFilter: "last" },
-    t25_hw_kr: { template: "aktualniCMDinter", copies: 1, cycleFilter: "last" },
-    t29_hw_kr: { template: "aktualniCMDinter", copies: 1, cycleFilter: "last" },
-    ridici_jedn: { template: "aktualniCMD", copies: 1, cycleFilter: "first" },
-    t10_struct: { template: "aktualniCMDinter", copies: 1, cycleFilter: null },
-    t15_kri: { template: "aktualniCMD", copies: 4, cycleFilter: null },
-    t15_r: { template: "aktualniCMD", copies: 1, cycleFilter: null },
-    t15_mot: { template: "aktualniCMD", copies: 1, cycleFilter: "first" },
-    mot_prisl2: { template: "aktualniCMD", copies: 1, cycleFilter: "first" },
-    prisl3: { template: "aktualniCMD", copies: 1, cycleFilter: "first" },
-    prisl4: { template: "aktualniCMD", copies: 1, cycleFilter: "first" },
-    t11_spol: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t11_hw_kr: { template: "aktualniCMDinter", copies: 1, cycleFilter: "last" },
-    t15_r_hw: { template: "aktualniCMD", copies: 2, cycleFilter: null },
-    t15_hw_kr: { template: "aktualniCMDinter", copies: 1, cycleFilter: "last" },
-};
-
-export function resolveConfig(labelType: string): LabelTypeConfig {
-    if (LABEL_CONFIG[labelType]) return LABEL_CONFIG[labelType]!;
-    // Catch-all for any *_hw_kr suffix not explicitly listed
-    if (labelType.endsWith("_hw_kr"))
-        return { template: "aktualniCMDinter", copies: 1, cycleFilter: "last" };
-    return { template: "aktualniCMD", copies: 1, cycleFilter: null };
+export function resolveTemplate(
+    labelType: string,
+): "aktualniCMD" | "aktualniCMDinter" {
+    return labelType.endsWith("_hw_kr") || labelType === "t10_struct"
+        ? "aktualniCMDinter"
+        : "aktualniCMD";
 }
 
 // ─── CSV reading ──────────────────────────────────────────────────────────────
@@ -536,6 +453,14 @@ function padCustomerNumber(n: string): string {
 function splitLine(text: string, maxLen: number): [string, string] {
     if (text.length <= maxLen) return [text, ""];
     return [text.slice(0, maxLen).trimEnd(), text.slice(maxLen)];
+}
+
+// Customer name over two lines: split after the "/" (e.g. "WP1055812/WO1010610"), else at 10 chars.
+function customerNameLines(name: string): [string, string] {
+    const i = name.indexOf("/");
+    return i >= 0
+        ? [name.slice(0, i + 1), name.slice(i + 1)]
+        : splitLine(name, 10);
 }
 
 // EZPL uses commas as field separators, so any comma in a value
@@ -641,13 +566,7 @@ function generateSimpleBlock(label: LabelRow): string {
     const pos3 = label.position.padStart(3, "0").slice(0, 3);
     const cc = countryCode(label.deliveryCountry);
 
-    let cName1 = label.customerName;
-    if (label.customerName.includes("/")) {
-        const idx = label.customerName.indexOf("/");
-        cName1 = label.customerName.slice(0, idx + 1);
-    } else {
-        cName1 = splitLine(label.customerName, 10)[0];
-    }
+    const [cName1] = customerNameLines(label.customerName);
 
     const orderNum = label.orderNumber.replace(/^Z/, "");
     const orderRef = `${orderNum}_${pos3}`;
@@ -682,16 +601,7 @@ function generatePrimaryBlock(label: LabelRow): string {
     // AC font width=2 fits ~20 chars
     const [dName1, dName2] = splitLine(label.deliveryName.toUpperCase(), 20);
 
-    // Customer name split on "/" e.g. "WP1055812/WO1010610"
-    let cName1 = label.customerName;
-    let cName2 = "";
-    if (label.customerName.includes("/")) {
-        const idx = label.customerName.indexOf("/");
-        cName1 = label.customerName.slice(0, idx + 1);
-        cName2 = label.customerName.slice(idx + 1);
-    } else {
-        [cName1, cName2] = splitLine(label.customerName, 10);
-    }
+    const [cName1, cName2] = customerNameLines(label.customerName);
 
     return [
         ezplHeader(),
@@ -714,7 +624,11 @@ function generatePrimaryBlock(label: LabelRow): string {
         `AE,5,414,1,1,0,0,${custNum}`,
         `AE,151,413,1,1,0,0,${ezplValue(label.packagePart)}`,
         `AE,58,38,2,2,0,0,${cc}`,
-        ...(projectNumber(label) ? [`AE,${PROJECT_X},${PROJECT_Y},2,2,0,0,${ezplValue(projectNumber(label))}`] : []),
+        ...(projectNumber(label)
+            ? [
+                  `AE,${PROJECT_X},${PROJECT_Y},2,2,0,0,${ezplValue(projectNumber(label))}`,
+              ]
+            : []),
         "E",
     ].join("\n");
 }
@@ -732,13 +646,7 @@ function generateOutsideEuBlock(label: LabelRow): string {
     const pos3 = label.position.padStart(3, "0");
     const cc = countryCode(label.deliveryCountry);
 
-    let cName1 = label.customerName;
-    if (label.customerName.includes("/")) {
-        const idx = label.customerName.indexOf("/");
-        cName1 = label.customerName.slice(0, idx + 1);
-    } else {
-        [cName1] = splitLine(label.customerName, 10);
-    }
+    const [cName1] = customerNameLines(label.customerName);
 
     return [
         ezplHeader(),
@@ -751,7 +659,11 @@ function generateOutsideEuBlock(label: LabelRow): string {
         `AF,7,893,1,1,0,0,${ezplValue(cName1)}`,
         "", // blank line — present in VBA rows 48-86 template output
         `AE,58,38,2,2,0,0,${cc}`,
-        ...(projectNumber(label) ? [`AE,${PROJECT_X},${PROJECT_Y},2,2,0,0,${ezplValue(projectNumber(label))}`] : []),
+        ...(projectNumber(label)
+            ? [
+                  `AE,${PROJECT_X},${PROJECT_Y},2,2,0,0,${ezplValue(projectNumber(label))}`,
+              ]
+            : []),
         "E",
     ].join("\n");
 }
@@ -904,13 +816,7 @@ function generateSimpleBlockZpl(label: LabelRow, dpi: number): string {
     const pos3 = label.position.padStart(3, "0").slice(0, 3);
     const cc = countryCode(label.deliveryCountry);
 
-    let cName1 = label.customerName;
-    if (label.customerName.includes("/")) {
-        const idx = label.customerName.indexOf("/");
-        cName1 = label.customerName.slice(0, idx + 1);
-    } else {
-        cName1 = splitLine(label.customerName, 10)[0];
-    }
+    const [cName1] = customerNameLines(label.customerName);
 
     const orderNum = label.orderNumber.replace(/^Z/, "");
     const orderRef = `${orderNum}_${pos3}`;
@@ -937,15 +843,7 @@ function generatePrimaryBlockZpl(label: LabelRow, dpi: number): string {
 
     const [dName1, dName2] = splitLine(label.deliveryName.toUpperCase(), 20);
 
-    let cName1 = label.customerName;
-    let cName2 = "";
-    if (label.customerName.includes("/")) {
-        const idx = label.customerName.indexOf("/");
-        cName1 = label.customerName.slice(0, idx + 1);
-        cName2 = label.customerName.slice(idx + 1);
-    } else {
-        [cName1, cName2] = splitLine(label.customerName, 10);
-    }
+    const [cName1, cName2] = customerNameLines(label.customerName);
 
     return [
         "^XA",
@@ -977,13 +875,7 @@ function generateOutsideEuBlockZpl(label: LabelRow, dpi: number): string {
     const pos3 = label.position.padStart(3, "0");
     const cc = countryCode(label.deliveryCountry);
 
-    let cName1 = label.customerName;
-    if (label.customerName.includes("/")) {
-        const idx = label.customerName.indexOf("/");
-        cName1 = label.customerName.slice(0, idx + 1);
-    } else {
-        [cName1] = splitLine(label.customerName, 10);
-    }
+    const [cName1] = customerNameLines(label.customerName);
 
     return [
         "^XA",
@@ -1025,7 +917,8 @@ export function generateZpl(
 // type with dateLabel "Ano" (motors, triang. plate, …), so every shipped box
 // carries the date it ships.
 
-const EXPEDICE_API_URL = process.env.EXPEDICE_API_URL || "http://tocz-app4:5120/api/expedice";
+const EXPEDICE_API_URL =
+    process.env.EXPEDICE_API_URL || "http://tocz-app4:5120/api/expedice";
 
 export interface Expedition {
     date: string; // DD.MM.YYYY
@@ -1034,7 +927,10 @@ export interface Expedition {
 
 /** zak = project number (digits only), poz = position. null when MasterPlan
  * has no date for it or can't be reached. */
-export async function fetchExpedition(project: string, position: string): Promise<Expedition | null> {
+export async function fetchExpedition(
+    project: string,
+    position: string,
+): Promise<Expedition | null> {
     if (!project) return null;
     try {
         const { data } = await axios.get(EXPEDICE_API_URL, {
@@ -1043,15 +939,26 @@ export async function fetchExpedition(project: string, position: string): Promis
         });
         const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(data?.datum_expedice ?? "");
         if (!data?.ok || !m) return null;
-        const time = /^\d{2}:\d{2}$/.test(data.cas_expedice ?? "") ? data.cas_expedice : "";
+        const time = /^\d{2}:\d{2}$/.test(data.cas_expedice ?? "")
+            ? data.cas_expedice
+            : "";
         return { date: `${m[3]}.${m[2]}.${m[1]}`, time };
     } catch (err: any) {
-        console.error(`[LABELS] Expedition date for ${project}/${position}: ${err.message}`);
+        console.error(
+            `[LABELS] Expedition date for ${project}/${position}: ${err.message}`,
+        );
         return null;
     }
 }
 
-type Text = [font: string, x: number, y: number, xMul: number, yMul: number, text: string];
+type Text = [
+    font: string,
+    x: number,
+    y: number,
+    xMul: number,
+    yMul: number,
+    text: string,
+];
 
 function expeditionFooter(label: LabelRow): string {
     // CSV values are cleaned here; the footer's own comma is fine — it's the
@@ -1064,7 +971,10 @@ function expeditionFooter(label: LabelRow): string {
  * the EZPL template below. The Zebra gets this rasterized (like the prep
  * label) — translating the Godex bitmap fonts to ZPL ones came out too big.
  */
-export async function buildExpeditionLabelPdf(label: LabelRow, exp: Expedition): Promise<Buffer> {
+export async function buildExpeditionLabelPdf(
+    label: LabelRow,
+    exp: Expedition,
+): Promise<Buffer> {
     const pdf = await PDFDocument.create();
     const H = PREP_LABEL_PAGE_HEIGHT_PT;
     const page = pdf.addPage([PREP_LABEL_PAGE_WIDTH_PT, H]);
@@ -1083,15 +993,32 @@ export async function buildExpeditionLabelPdf(label: LabelRow, exp: Expedition):
         page.drawText(text, { x, y: H - baseline, size, font });
         page.pushOperators(popGraphicsState());
     }
-    page.drawRectangle({ x: 14.2, y: H - 284.2, width: 253.5, height: 1.1, color: rgb(0, 0, 0) });
+    page.drawRectangle({
+        x: 14.2,
+        y: H - 284.2,
+        width: 253.5,
+        height: 1.1,
+        color: rgb(0, 0, 0),
+    });
     return Buffer.from(await pdf.save());
 }
 
-export async function generateExpeditionLabel(label: LabelRow, exp: Expedition, lang: "ezpl" | "zpl", dpi: number): Promise<Buffer> {
+export async function generateExpeditionLabel(
+    label: LabelRow,
+    exp: Expedition,
+    lang: "ezpl" | "zpl",
+    dpi: number,
+): Promise<Buffer> {
     if (lang === "zpl") {
-        const tmp = path.join(os.tmpdir(), `expedice_${Date.now()}_${Math.random().toString(36).slice(2)}.pdf`);
+        const tmp = path.join(
+            os.tmpdir(),
+            `expedice_${Date.now()}_${Math.random().toString(36).slice(2)}.pdf`,
+        );
         try {
-            await fs.promises.writeFile(tmp, await buildExpeditionLabelPdf(label, exp));
+            await fs.promises.writeFile(
+                tmp,
+                await buildExpeditionLabelPdf(label, exp),
+            );
             return await renderPdfToZplBuffer(tmp, dpi, true);
         } finally {
             fs.unlink(tmp, () => {});
@@ -1103,11 +1030,14 @@ export async function generateExpeditionLabel(label: LabelRow, exp: Expedition, 
     const time: Text = ["C", 100, 500, 8, 8, exp.time];
     const foot: Text = ["C", 40, 850, 2, 2, expeditionFooter(label)];
     const line = [40, 800, 755, 803] as const;
-    const t = ([f, x, y, xm, ym, s]: Text) => (s ? [`A${f},${x},${y},${xm},${ym},0,0,${s}`] : []);
+    const t = ([f, x, y, xm, ym, s]: Text) =>
+        s ? [`A${f},${x},${y},${xm},${ym},0,0,${s}`] : [];
     return Buffer.from(
         [
             ...ezplHeader().split("\n").slice(0, -2), // up to ^L, without the Dy/Th date formats
-            ...t(title), ...t(date), ...t(time),
+            ...t(title),
+            ...t(date),
+            ...t(time),
             `Lo,${line.join(",")}`,
             ...t(foot),
             "E",
@@ -1177,39 +1107,6 @@ async function sendViaWindowsCopyTo(
 }
 
 /**
- * Sends the EZPL buffer via raw TCP socket to the printer's own IP (port 9100).
- * Fallback method if LABEL_PRINTER_UNC_PATH is not configured.
- */
-function sendViaTcp(
-    ezplData: Buffer,
-    host: string,
-    port: number,
-): Promise<void> {
-    return new Promise((resolve, reject) => {
-        const socket = new net.Socket();
-        socket.connect(port, host, () => {
-            socket.write(ezplData, (err) => {
-                if (err) {
-                    socket.destroy();
-                    reject(err);
-                } else {
-                    socket.end();
-                    resolve();
-                }
-            });
-        });
-        socket.on("error", (err) => {
-            socket.destroy();
-            reject(err);
-        });
-        socket.setTimeout(10000, () => {
-            socket.destroy();
-            reject(new Error("Label printer timed out"));
-        });
-    });
-}
-
-/**
  * Resolves the printer UNC path or TCP host for a given workplace.
  * Checks LABEL_PRINTER_UNC_<WORKPLACE> / LABEL_PRINTER_HOST_<WORKPLACE>
  * first, then falls back to the global LABEL_PRINTER_UNC_PATH / LABEL_PRINTER_HOST.
@@ -1239,7 +1136,11 @@ export function resolveWorkplacePrinter(workplace: string): {
             ? "zpl"
             : "ezpl";
     const qrLangRaw = process.env[`LABEL_QR_PRINTER_LANG_${key}`];
-    const qrLang = qrLangRaw ? (qrLangRaw.toLowerCase() === "zpl" ? "zpl" : "ezpl") : lang;
+    const qrLang = qrLangRaw
+        ? qrLangRaw.toLowerCase() === "zpl"
+            ? "zpl"
+            : "ezpl"
+        : lang;
     const dpi = process.env[`LABEL_PRINTER_DPI_${key}`]
         ? parseInt(process.env[`LABEL_PRINTER_DPI_${key}`]!, 10)
         : PRINTER_DPI;
@@ -1260,7 +1161,10 @@ async function sendToLabelPrinter(
         return sendViaWindowsCopyTo(ezplData, uncPath);
     }
     if (host) {
-        return sendViaTcp(ezplData, host, port);
+        return sendRaw(host, port, ezplData, {
+            name: "Label printer",
+            timeoutMs: 10_000,
+        });
     }
     console.warn(
         `[LABELS] No printer configured for workplace "${workplace}" ` +
@@ -1269,29 +1173,8 @@ async function sendToLabelPrinter(
 }
 
 // ─── duplicate guard (PostgreSQL via Knex) ────────────────────────────────────
-
-async function ensurePrintLogTable() {
-    const db = await getDb();
-    const exists = await db.schema.hasTable("label_print_log");
-    if (!exists) {
-        await db.schema.createTable("label_print_log", (table: any) => {
-            table.increments("id").primary();
-            table.string("order_id").notNullable();
-            table.string("sales_order").notNullable();
-            table.string("position").notNullable();
-            table.string("label_type").notNullable();
-            table.string("package_part").notNullable();
-            table.string("package_type").notNullable();
-            table.string("toors_barcode");
-            table.integer("copies").notNullable().defaultTo(1);
-            table.integer("cycle_index").notNullable().defaultTo(1);
-            table.timestamp("printed_at").defaultTo(db.fn.now());
-        });
-    }
-    // Note: if the table already exists without cycle_index, config/database.ts's
-    // startup migration (step 8) is responsible for adding the column — this
-    // function only handles the fresh-install case.
-}
+// label_print_log is created by config/database.ts's setupDatabase, which
+// getDb() awaits before returning.
 
 // Duplicate guard is keyed per-cycle. Label rows for shared items configured
 // with cycleFilter === null are meant to print on EVERY cycle (see
@@ -1388,8 +1271,8 @@ export function extractDoorNumber(packageType: string): number | null {
  */
 /**
  * Returns the cycleFilter for a label type by checking parametryConfig
- * (which mirrors the VBA's posledniCisloPozice column), falling back
- * to the hardcoded LABEL_CONFIG.
+ * (which mirrors the VBA's posledniCisloPozice column). A type it doesn't
+ * list gets null — such a type never prints anyway (no parametry match).
  */
 function getCycleFilter(labelType: string): CycleFilter {
     // Find the LAST parametry entry matching this type (mirrors VBA iteration)
@@ -1402,7 +1285,7 @@ function getCycleFilter(labelType: string): CycleFilter {
     if (lastCycleNum !== undefined) {
         return cycleFilterFromLastCycleNum(lastCycleNum);
     }
-    return resolveConfig(labelType).cycleFilter;
+    return null;
 }
 
 /**
@@ -1515,8 +1398,6 @@ export async function handleLabelPrinting(
         return;
     }
 
-    await ensurePrintLogTable();
-
     const { order } = update;
     console.log(
         `[LABELS] Order ${order.productOrder} (${order.salesOrder}/${order.position})`,
@@ -1590,11 +1471,7 @@ export async function handleLabelPrinting(
         `[LABELS] cycle ${cycleIndex}/${totalCycles} (first=${isFirstCycle}, last=${isLastCycle})`,
     );
 
-    // Build a set of all known parametry types for CSV row filtering
-    const allParametryTypes = new Set(parametryConfig.map((e: any) => e.type));
-    let cycleRows = matchedRows.filter((r) =>
-        allParametryTypes.has(r.labelType),
-    );
+    let cycleRows = matchedRows;
 
     // The Motor workstation assembles every door's motor hardware in
     // physical batches (see selectMotorBatchRows) instead of one visit per
@@ -1607,7 +1484,10 @@ export async function handleLabelPrinting(
     // no-op — see that gate for why.
     const isMotorWorkplace = normalizeWorkplace(order.workplace) === "motor";
     const usesMotorBatching =
-        isMotorWorkplace && !!order.maxCycle && order.maxCycle > 0 && totalCycles > 1;
+        isMotorWorkplace &&
+        !!order.maxCycle &&
+        order.maxCycle > 0 &&
+        totalCycles > 1;
     if (isMotorWorkplace) {
         const { start, count } = motorCycleRange(
             order.quantity,
@@ -1660,7 +1540,10 @@ export async function handleLabelPrinting(
             if (row.labelType !== entry.type) continue;
 
             // Duplicate guard – mirrors Databaze sheet check in VBA, scoped to this cycle
-            if (!options.force && (await isAlreadyPrinted(order._id, row, cycleIndex))) {
+            if (
+                !options.force &&
+                (await isAlreadyPrinted(order._id, row, cycleIndex))
+            ) {
                 console.log(
                     `[LABELS] SKIP already printed: ${row.labelType} ${row.packagePart} ${row.packageType}`,
                 );
@@ -1668,8 +1551,8 @@ export async function handleLabelPrinting(
                 continue;
             }
 
-            const config = resolveConfig(row.labelType);
-            const copies = COPIES_OVERRIDE ?? entry.copies ?? config.copies;
+            const copies = COPIES_OVERRIDE ?? entry.copies;
+            const template = resolveTemplate(row.labelType);
 
             const {
                 uncPath: wpUnc,
@@ -1683,31 +1566,52 @@ export async function handleLabelPrinting(
             try {
                 const labelData =
                     wpLang === "zpl"
-                        ? generateZpl(row, config.template, wpDpi)
-                        : generateEzpl(row, config.template);
+                        ? generateZpl(row, template, wpDpi)
+                        : generateEzpl(row, template);
 
                 let dateLabel: Buffer | null = null;
                 // Only expedition labels — the full label with the delivery
                 // address, not the "INTERNAL PURPOSE" one (*_hw_kr). The CSV
                 // has the address on every row, so the template decides.
-                if (entry.dateLabel === "Ano" && config.template !== "aktualniCMDinter") {
-                    expedition ??= fetchExpedition(projectNumber(row).slice(1), order.position);
+                if (
+                    entry.dateLabel === "Ano" &&
+                    template !== "aktualniCMDinter"
+                ) {
+                    expedition ??= fetchExpedition(
+                        projectNumber(row).slice(1),
+                        order.position,
+                    );
                     const exp = await expedition;
-                    if (exp) dateLabel = await generateExpeditionLabel(row, exp, wpLang, wpDpi);
-                    else console.warn(`[LABELS] No expedition date in MasterPlan for ${projectNumber(row)}/${order.position} — date label skipped`);
+                    if (exp)
+                        dateLabel = await generateExpeditionLabel(
+                            row,
+                            exp,
+                            wpLang,
+                            wpDpi,
+                        );
+                    else
+                        console.warn(
+                            `[LABELS] No expedition date in MasterPlan for ${projectNumber(row)}/${order.position} — date label skipped`,
+                        );
                 }
 
                 if (!shouldPrint) {
-                    const reason = !hardwareConfigured ? "no printer configured" : "printing disabled via live config";
+                    const reason = !hardwareConfigured
+                        ? "no printer configured"
+                        : "printing disabled via live config";
                     console.log(
-                        `[LABELS] [DRY RUN] (${reason}) ${copies}x ${config.template}${dateLabel ? " + date label" : ""} | ` +
+                        `[LABELS] [DRY RUN] (${reason}) ${copies}x ${template}${dateLabel ? " + date label" : ""} | ` +
                             `${row.labelType} | ${row.salesOrder}/${row.position} | ` +
                             `${row.packagePart} ${row.packageType} | ${row.customerName}`,
                     );
                 } else {
                     for (let i = 0; i < copies; i++) {
                         await sendToLabelPrinter(labelData, order.workplace);
-                        if (dateLabel) await sendToLabelPrinter(dateLabel, order.workplace);
+                        if (dateLabel)
+                            await sendToLabelPrinter(
+                                dateLabel,
+                                order.workplace,
+                            );
                     }
                 }
 
@@ -1715,7 +1619,7 @@ export async function handleLabelPrinting(
                 printed++;
                 console.log(
                     `[LABELS] ${shouldPrint ? "Printed" : "Dry-run"} ${copies}x ` +
-                        `${config.template} – ${row.labelType} ${row.packagePart} ${row.packageType}`,
+                        `${template} – ${row.labelType} ${row.packagePart} ${row.packageType}`,
                 );
             } catch (err: any) {
                 console.error(
@@ -1731,7 +1635,8 @@ export async function handleLabelPrinting(
 
     // QR sticker – last cycle only, mirrors TiskQRKodu
     try {
-        if (options.qrSticker !== false) await handleQrSticker(update, labelRows);
+        if (options.qrSticker !== false)
+            await handleQrSticker(update, labelRows);
     } catch (err: any) {
         console.error(`[QR] Error: ${err.message}`);
     }
@@ -1905,14 +1810,23 @@ export async function lookupQcRequired(
  * its label CSV (col 13 names the TMP file). null when either file is
  * missing or unreadable.
  */
-export async function lookupTmpData(salesOrder: string, position: string): Promise<TmpFileData | null> {
+export async function lookupTmpData(
+    salesOrder: string,
+    position: string,
+): Promise<TmpFileData | null> {
     try {
-        const csv = await fs.promises.readFile(buildCsvPath(salesOrder, position), "latin1");
+        const csv = await fs.promises.readFile(
+            buildCsvPath(salesOrder, position),
+            "latin1",
+        );
         const tmpFile = parseCsvRows(csv).find((r) =>
             r.tmpFile?.toLowerCase().startsWith("tmp"),
         )?.tmpFile;
         if (!tmpFile) return null;
-        const tmp = await fs.promises.readFile(path.join(TMP_FILES_PATH, tmpFile), "latin1");
+        const tmp = await fs.promises.readFile(
+            path.join(TMP_FILES_PATH, tmpFile),
+            "latin1",
+        );
         return parseTmpContent(tmp, position);
     } catch {
         return null;
@@ -1941,12 +1855,19 @@ async function printQrPng(
     copies: number,
     workplace: string,
 ): Promise<void> {
-    const { uncPath, host, qrLang: lang, dpi } = resolveWorkplacePrinter(workplace);
+    const {
+        uncPath,
+        host,
+        qrLang: lang,
+        dpi,
+    } = resolveWorkplacePrinter(workplace);
     const hardwareConfigured = !!(uncPath || host);
 
     if (lang === "zpl") {
         if (!hardwareConfigured || !isPrintingEnabled()) {
-            const reason = !hardwareConfigured ? `no printer configured for workplace "${workplace}"` : "printing disabled via live config";
+            const reason = !hardwareConfigured
+                ? `no printer configured for workplace "${workplace}"`
+                : "printing disabled via live config";
             console.log(
                 `[QR] [DRY RUN] (${reason}) — would print ${copies}x "${pngPath}" as a ZPL label`,
             );
@@ -1970,10 +1891,12 @@ async function printQrPng(
     console.warn(
         `[QR] Workplace "${workplace}" QR language is EZPL — no same-printer QR path for that, ` +
             "falling back to the shared documents printer. To send the QR as a ZPL raster to the " +
-            `workplace printer instead (e.g. a Godex that also accepts ZPL), set LABEL_QR_PRINTER_LANG_${workplace.toUpperCase().replace(/s+/g, "_")}=zpl`,
+            `workplace printer instead (e.g. a Godex that also accepts ZPL), set LABEL_QR_PRINTER_LANG_${workplace.toUpperCase().replace(/\s+/g, "_")}=zpl`,
     );
     if (!DOCUMENTS_PRINTER_HOST || !isPrintingEnabled()) {
-        const reason = !DOCUMENTS_PRINTER_HOST ? "DOCUMENTS_PRINTER_HOST empty" : "printing disabled via live config";
+        const reason = !DOCUMENTS_PRINTER_HOST
+            ? "DOCUMENTS_PRINTER_HOST empty"
+            : "printing disabled via live config";
         console.log(
             `[QR] [DRY RUN] (${reason}) — would print ${copies}x "${pngPath}"`,
         );

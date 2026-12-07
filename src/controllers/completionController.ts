@@ -13,12 +13,19 @@ import {
     getCompletionQueue,
     getProductStats,
     OrderCompletionStatus,
+    DuplicateCompletionError,
 } from "../services/completionService";
-import { buildPrepLabelPdf, printPrepLabelBuffer } from "../services/documentPrinterService";
+import {
+    buildPrepLabelPdf,
+    printPrepLabelBuffer,
+} from "../services/documentPrinterService";
 import { getDb, getNormsDb } from "../config/database";
 import { closeOrderInToors } from "../services/toorsService";
 import { normalizeWorkplace } from "../utils/normalizeWorkplace";
-import { getOrderCycleSnapshot, motorCycleRange } from "../services/workstationService";
+import {
+    getOrderCycleSnapshot,
+    motorCycleRange,
+} from "../services/workstationService";
 import { completionWorkplaceForPbomType } from "../config/documentTypes";
 import { resolveHardwareOrders } from "../services/hardwareOrderLookupService";
 
@@ -46,7 +53,9 @@ async function lookupSalesOrder(
             .orderBy("id", "desc")
             .select("prodejni_objednavka")
             .first();
-        return txtfile?.prodejni_objednavka ? String(txtfile.prodejni_objednavka) : null;
+        return txtfile?.prodejni_objednavka
+            ? String(txtfile.prodejni_objednavka)
+            : null;
     } catch (err: any) {
         console.error(
             `[PREP] Could not look up sales order for ${projectNumber}/${position}: ${err.message}`,
@@ -114,10 +123,15 @@ async function resolvePrepOrder(projectNumber: string, position: string) {
     const productionOrderNumber = salesOrder
         ? await lookupProductionOrderNumber(projectNumber, salesOrder, position)
         : null;
-    const orderFile = salesOrder ? resolveHardwareOrders([{ salesOrder, position }]).get(`${salesOrder}::${position}`) : undefined;
+    const orderFile = salesOrder
+        ? (await resolveHardwareOrders([{ salesOrder, position }])).get(
+              `${salesOrder}::${position}`,
+          )
+        : undefined;
     return {
         salesOrder,
-        productionOrderNumber: productionOrderNumber ?? orderFile?.productOrder ?? null,
+        productionOrderNumber:
+            productionOrderNumber ?? orderFile?.productOrder ?? null,
         doors: orderFile?.quantity ?? null,
     };
 }
@@ -175,14 +189,21 @@ export const updateEmployee = async (req: Request, res: Response) => {
     }
 };
 
-async function setEmployeeActiveHandler(req: Request, res: Response, active: boolean) {
+async function setEmployeeActiveHandler(
+    req: Request,
+    res: Response,
+    active: boolean,
+) {
     try {
         res.json(await setEmployeeActive(Number(req.params.id), active));
     } catch (error: any) {
         if (error.message === "Employee not found") {
             return res.status(404).json({ error: error.message });
         }
-        console.error(`Error ${active ? "restoring" : "hiding"} employee:`, error);
+        console.error(
+            `Error ${active ? "restoring" : "hiding"} employee:`,
+            error,
+        );
         res.status(500).json({ error: "Internal server error" });
     }
 }
@@ -252,7 +273,8 @@ export const createOrderCompletion = async (req: Request, res: Response) => {
         // Awaited only long enough to confirm the bridge accepted the job
         // (queued, not the actual TOORS close — see toorsService.ts) so the
         // kiosk operator isn't kept waiting on TOORS itself.
-        let toorsResult: Awaited<ReturnType<typeof closeOrderInToors>> | null = null;
+        let toorsResult: Awaited<ReturnType<typeof closeOrderInToors>> | null =
+            null;
         if (status === "complete" && productOrder) {
             // Only Motor batches multiple units into one completion call —
             // every other workstation (Hardware included) closes exactly 1
@@ -266,7 +288,10 @@ export const createOrderCompletion = async (req: Request, res: Response) => {
                 // SAME order data (quantity + maxCycle) the printing path
                 // used for this exact cycle, via motorCycleRange, so
                 // printing and completion can never disagree.
-                const snapshot = await getOrderCycleSnapshot(orderId, cycleIndex);
+                const snapshot = await getOrderCycleSnapshot(
+                    orderId,
+                    cycleIndex,
+                );
                 if (snapshot) {
                     closeQty = motorCycleRange(
                         snapshot.quantity,
@@ -281,7 +306,10 @@ export const createOrderCompletion = async (req: Request, res: Response) => {
                     closeQty = Math.floor(quantity);
                 }
             }
-            toorsResult = await closeOrderInToors(productOrder, Math.max(1, closeQty));
+            toorsResult = await closeOrderInToors(
+                productOrder,
+                Math.max(1, closeQty),
+            );
         }
 
         res.status(201).json({
@@ -294,6 +322,9 @@ export const createOrderCompletion = async (req: Request, res: Response) => {
                 : null,
         });
     } catch (error) {
+        if (error instanceof DuplicateCompletionError) {
+            return res.status(409).json({ error: error.message });
+        }
         console.error("Error recording order completion:", error);
         res.status(500).json({ error: "Internal server error" });
     }
@@ -302,7 +333,10 @@ export const createOrderCompletion = async (req: Request, res: Response) => {
 // The completion kiosk's durable backlog — see completionService.getCompletionQueue.
 // Called on mount and whenever the selected workplace changes, so a tablet
 // opening kiosk mode picks up anything finished while no tablet had it open.
-export const getCompletionQueueHandler = async (req: Request, res: Response) => {
+export const getCompletionQueueHandler = async (
+    req: Request,
+    res: Response,
+) => {
     const { workplace } = req.query;
 
     try {
@@ -355,7 +389,8 @@ const MANUAL_COMPLETION_STATUSES: OrderCompletionStatus[] = [
  * sales/production order are looked up like the prep label does.
  */
 export const createManualCompletion = async (req: Request, res: Response) => {
-    const { documentId, cycleIndex, totalCycles, employeeName, status } = req.body ?? {};
+    const { documentId, cycleIndex, totalCycles, employeeName, status } =
+        req.body ?? {};
     if (!documentId || !cycleIndex || !employeeName || !status) {
         return res.status(400).json({
             error: "documentId, cycleIndex, employeeName, and status are required",
@@ -381,21 +416,39 @@ export const createManualCompletion = async (req: Request, res: Response) => {
         }
 
         const existing = await db("order_completion_log")
-            .where({ project_number: doc.project_number, position: doc.position, workstation })
+            .where({
+                project_number: doc.project_number,
+                position: doc.position,
+                workstation,
+            })
             .orderBy("created_at", "desc")
             .first();
-        const salesOrder = existing?.sales_order ?? (await lookupSalesOrder(doc.project_number, doc.position));
+        const salesOrder =
+            existing?.sales_order ??
+            (await lookupSalesOrder(doc.project_number, doc.position));
         const productOrder =
             existing?.product_order ??
-            (salesOrder ? await lookupProductionOrderNumber(doc.project_number, salesOrder, doc.position) : null);
+            (salesOrder
+                ? await lookupProductionOrderNumber(
+                      doc.project_number,
+                      salesOrder,
+                      doc.position,
+                  )
+                : null);
         const cycles =
-            typeof totalCycles === "number" && totalCycles > 0 ? Math.floor(totalCycles) : existing?.total_cycles ?? 1;
+            typeof totalCycles === "number" && totalCycles > 0
+                ? Math.floor(totalCycles)
+                : (existing?.total_cycles ?? 1);
         const cycle = Number(cycleIndex);
         if (!Number.isInteger(cycle) || cycle < 1 || cycle > cycles) {
-            return res.status(400).json({ error: `cycleIndex must be between 1 and ${cycles}` });
+            return res
+                .status(400)
+                .json({ error: `cycleIndex must be between 1 and ${cycles}` });
         }
 
-        const orderId = existing?.order_id ?? `manual:${doc.project_number}:${doc.position}:${workstation}`;
+        const orderId =
+            existing?.order_id ??
+            `manual:${doc.project_number}:${doc.position}:${workstation}`;
         await recordOrderCompletion({
             orderId,
             workstation,
@@ -414,6 +467,9 @@ export const createManualCompletion = async (req: Request, res: Response) => {
         );
         res.status(201).json({ status: "ok" });
     } catch (error) {
+        if (error instanceof DuplicateCompletionError) {
+            return res.status(409).json({ error: error.message });
+        }
         console.error("Error recording manual completion:", error);
         res.status(500).json({ error: "Internal server error" });
     }
@@ -432,13 +488,18 @@ export const createPrepLabel = async (req: Request, res: Response) => {
     // backend — the mobile app doesn't need to carry them through route
     // params. All fail open: if unavailable the label still prints, just
     // without those fields / with the app's door count.
-    const { salesOrder, productionOrderNumber, doors } = await resolvePrepOrder(projectNumber, position);
+    const { salesOrder, productionOrderNumber, doors } = await resolvePrepOrder(
+        projectNumber,
+        position,
+    );
     const cycles =
         doors ??
-        (typeof totalCycles === "number" && totalCycles > 0 ? Math.floor(totalCycles) : 1);
+        (typeof totalCycles === "number" && totalCycles > 0
+            ? Math.floor(totalCycles)
+            : 1);
 
     try {
-        const pdfBuffer = buildPrepLabelPdf(
+        const pdfBuffer = await buildPrepLabelPdf(
             projectNumber,
             position,
             employeeName,
@@ -446,7 +507,12 @@ export const createPrepLabel = async (req: Request, res: Response) => {
             salesOrder ?? null,
             productionOrderNumber,
         );
-        await recordOrderPreparation(projectNumber, position, employeeName, cycles);
+        await recordOrderPreparation(
+            projectNumber,
+            position,
+            employeeName,
+            cycles,
+        );
         await sendPrepLabel(res, pdfBuffer, projectNumber, position);
     } catch (error: any) {
         console.error("Error generating prep label:", error);
@@ -462,13 +528,21 @@ export const createPrepLabel = async (req: Request, res: Response) => {
 // If not configured, fall back to returning the PDF bytes so the mobile
 // app can open the system share sheet (previous behaviour — useful for
 // dev/test or if the printer isn't set up yet).
-async function sendPrepLabel(res: Response, pdfBuffer: Buffer, projectNumber: string, position: string) {
+async function sendPrepLabel(
+    res: Response,
+    pdfBuffer: Buffer,
+    projectNumber: string,
+    position: string,
+) {
     const sentToPrinter = await printPrepLabelBuffer(pdfBuffer);
     if (sentToPrinter) {
         res.json({ success: true });
     } else {
         res.setHeader("Content-Type", "application/pdf");
-        res.setHeader("Content-Disposition", `attachment; filename="label_${projectNumber}_${position}.pdf"`);
+        res.setHeader(
+            "Content-Disposition",
+            `attachment; filename="label_${projectNumber}_${position}.pdf"`,
+        );
         res.send(pdfBuffer);
     }
 }
@@ -488,7 +562,9 @@ async function latestPrepLabel(projectNumber: string, position: string) {
 export const getPrepLabelStatus = async (req: Request, res: Response) => {
     const { projectNumber, position } = req.query;
     if (typeof projectNumber !== "string" || typeof position !== "string") {
-        return res.status(400).json({ error: "projectNumber and position are required" });
+        return res
+            .status(400)
+            .json({ error: "projectNumber and position are required" });
     }
     try {
         const original = await latestPrepLabel(projectNumber, position);
@@ -496,14 +572,13 @@ export const getPrepLabelStatus = async (req: Request, res: Response) => {
         res.json({
             // Door count from the order file — what a print would use; null if unknown.
             doors,
-            printed:
-                original ?
-                    {
-                        employeeName: original.employee_name,
-                        printedAt: original.created_at,
-                        totalCycles: doors ?? original.total_cycles ?? 1,
-                    }
-                :   null,
+            printed: original
+                ? {
+                      employeeName: original.employee_name,
+                      printedAt: original.created_at,
+                      totalCycles: doors ?? original.total_cycles ?? 1,
+                  }
+                : null,
         });
     } catch (error) {
         console.error("Error reading prep label status:", error);
@@ -521,22 +596,37 @@ export const getPrepLabelStatus = async (req: Request, res: Response) => {
  */
 export const reprintPrepLabel = async (req: Request, res: Response) => {
     const { projectNumber, position, cycles } = req.body;
-    if (!projectNumber || !position || !Array.isArray(cycles) || cycles.length === 0) {
-        return res.status(400).json({ error: "projectNumber, position and cycles are required" });
+    if (
+        !projectNumber ||
+        !position ||
+        !Array.isArray(cycles) ||
+        cycles.length === 0
+    ) {
+        return res
+            .status(400)
+            .json({ error: "projectNumber, position and cycles are required" });
     }
 
     try {
         const original = await latestPrepLabel(projectNumber, position);
         if (!original) {
-            return res.status(404).json({ error: "No prep label has been printed for this order yet" });
+            return res.status(404).json({
+                error: "No prep label has been printed for this order yet",
+            });
         }
-        const { salesOrder, productionOrderNumber, doors: orderDoors } = await resolvePrepOrder(projectNumber, position);
+        const {
+            salesOrder,
+            productionOrderNumber,
+            doors: orderDoors,
+        } = await resolvePrepOrder(projectNumber, position);
         const total = orderDoors ?? original.total_cycles ?? 1;
         const doors = [...new Set(cycles.map(Number))].sort((a, b) => a - b);
         if (doors.some((c) => !Number.isInteger(c) || c < 1 || c > total)) {
-            return res.status(400).json({ error: `cycles must be between 1 and ${total}` });
+            return res
+                .status(400)
+                .json({ error: `cycles must be between 1 and ${total}` });
         }
-        const pdfBuffer = buildPrepLabelPdf(
+        const pdfBuffer = await buildPrepLabelPdf(
             projectNumber,
             position,
             original.employee_name,
@@ -545,19 +635,38 @@ export const reprintPrepLabel = async (req: Request, res: Response) => {
             productionOrderNumber,
             { cycles: doors, printedAt: new Date(original.created_at) },
         );
-        console.log(`[PREP] Reprinting doors ${doors.join(",")}/${total} of ${projectNumber}/${position}`);
+        console.log(
+            `[PREP] Reprinting doors ${doors.join(",")}/${total} of ${projectNumber}/${position}`,
+        );
         await sendPrepLabel(res, pdfBuffer, projectNumber, position);
     } catch (error: any) {
         console.error("Error reprinting prep label:", error);
-        res.status(500).json({ error: error.message || "Internal server error" });
+        res.status(500).json({
+            error: error.message || "Internal server error",
+        });
     }
 };
 
 export const createOrderCheck = async (req: Request, res: Response) => {
-    const { projectNumber, position, workstation, cycleIndex, totalCycles, employeeName, status, note } =
-        req.body;
+    const {
+        projectNumber,
+        position,
+        workstation,
+        cycleIndex,
+        totalCycles,
+        employeeName,
+        status,
+        note,
+    } = req.body;
 
-    if (!projectNumber || !position || !workstation || !employeeName || !status || !cycleIndex) {
+    if (
+        !projectNumber ||
+        !position ||
+        !workstation ||
+        !employeeName ||
+        !status ||
+        !cycleIndex
+    ) {
         return res.status(400).json({
             error: "projectNumber, position, workstation, cycleIndex, employeeName, and status are required",
         });
@@ -574,7 +683,10 @@ export const createOrderCheck = async (req: Request, res: Response) => {
             position,
             workstation,
             cycleIndex,
-            totalCycles: typeof totalCycles === "number" && totalCycles > 0 ? totalCycles : 1,
+            totalCycles:
+                typeof totalCycles === "number" && totalCycles > 0
+                    ? totalCycles
+                    : 1,
             employeeName,
             status,
             note,

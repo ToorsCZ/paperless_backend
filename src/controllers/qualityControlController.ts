@@ -30,11 +30,16 @@ function clientKey(req: Request): string {
  * request bodies are written to the log). Sends 429/401 itself and returns
  * null when there's no valid engineer.
  */
-async function engineerFromRequest(req: Request, res: Response): Promise<QualityEngineer | null> {
+async function engineerFromRequest(
+    req: Request,
+    res: Response,
+): Promise<QualityEngineer | null> {
     const key = clientKey(req);
     const entry = failures.get(key);
     if (entry && entry.lockedUntil > Date.now()) {
-        res.status(429).json({ error: "Too many wrong PINs — try again later" });
+        res.status(429).json({
+            error: "Too many wrong PINs — try again later",
+        });
         return null;
     }
 
@@ -72,14 +77,24 @@ export const verifyQcPin = async (req: Request, res: Response) => {
 };
 
 export const createOrderQcCheck = async (req: Request, res: Response) => {
-    const { projectNumber, position, workstation, cycleIndex, totalCycles, status, note } = req.body;
+    const {
+        projectNumber,
+        position,
+        workstation,
+        cycleIndex,
+        totalCycles,
+        status,
+        note,
+    } = req.body;
     if (!projectNumber || !position || !workstation || !cycleIndex || !status) {
         return res.status(400).json({
             error: "projectNumber, position, workstation, cycleIndex, and status are required",
         });
     }
     if (!(QC_CHECK_STATUSES as readonly string[]).includes(status)) {
-        return res.status(400).json({ error: "status must be one of: ok, issue" });
+        return res
+            .status(400)
+            .json({ error: "status must be one of: ok, issue" });
     }
 
     try {
@@ -91,7 +106,10 @@ export const createOrderQcCheck = async (req: Request, res: Response) => {
                 position,
                 workstation,
                 cycleIndex,
-                totalCycles: typeof totalCycles === "number" && totalCycles > 0 ? totalCycles : 1,
+                totalCycles:
+                    typeof totalCycles === "number" && totalCycles > 0
+                        ? totalCycles
+                        : 1,
                 status: status as QcCheckStatus,
                 note,
             },
@@ -115,7 +133,9 @@ function sendAdminError(res: Response, error: any, action: string) {
     }
     // Postgres unique_violation — the name is taken.
     if (error?.code === "23505") {
-        return res.status(409).json({ error: "A quality engineer with this name already exists" });
+        return res.status(409).json({
+            error: "A quality engineer with this name already exists",
+        });
     }
     console.error(`Error ${action} quality engineer:`, error);
     res.status(500).json({ error: "Internal server error" });
@@ -131,7 +151,9 @@ export const getQualityEngineers = async (req: Request, res: Response) => {
 
 export const postQualityEngineer = async (req: Request, res: Response) => {
     try {
-        res.status(201).json(await createQualityEngineer(req.body?.name, req.body?.pin));
+        res.status(201).json(
+            await createQualityEngineer(req.body?.name, req.body?.pin),
+        );
     } catch (error) {
         sendAdminError(res, error, "creating");
     }
@@ -139,7 +161,13 @@ export const postQualityEngineer = async (req: Request, res: Response) => {
 
 export const putQualityEngineer = async (req: Request, res: Response) => {
     try {
-        res.json(await updateQualityEngineer(Number(req.params.id), req.body?.name, req.body?.pin));
+        res.json(
+            await updateQualityEngineer(
+                Number(req.params.id),
+                req.body?.name,
+                req.body?.pin,
+            ),
+        );
     } catch (error) {
         sendAdminError(res, error, "updating");
     }

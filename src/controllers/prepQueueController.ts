@@ -2,8 +2,6 @@ import { Request, Response } from "express";
 import {
     checkForNewPlan,
     getPrepQueue,
-    getPrepQueueWorkplaces,
-    getPrepQueueHardwareTypes,
     getNonPtlItemsForOrder,
     recordPrepItemChecked,
     recordPrepItemUnchecked,
@@ -20,31 +18,12 @@ export const listPrepQueue = async (req: Request, res: Response) => {
             dateFrom: typeof dateFrom === "string" ? dateFrom : undefined,
             dateTo: typeof dateTo === "string" ? dateTo : undefined,
             workplace: typeof workplace === "string" ? workplace : undefined,
-            hardwareType: typeof hardwareType === "string" ? hardwareType : undefined,
+            hardwareType:
+                typeof hardwareType === "string" ? hardwareType : undefined,
         });
         res.json({ items });
     } catch (error) {
         console.error("Error fetching prep queue:", error);
-        res.status(500).json({ error: "Internal server error" });
-    }
-};
-
-export const listPrepQueueWorkplaces = async (req: Request, res: Response) => {
-    try {
-        const workplaces = await getPrepQueueWorkplaces();
-        res.json({ workplaces });
-    } catch (error) {
-        console.error("Error fetching prep queue workplaces:", error);
-        res.status(500).json({ error: "Internal server error" });
-    }
-};
-
-export const listPrepQueueHardwareTypes = async (req: Request, res: Response) => {
-    try {
-        const hardwareTypes = await getPrepQueueHardwareTypes();
-        res.json({ hardwareTypes });
-    } catch (error) {
-        console.error("Error fetching prep queue hardware types:", error);
         res.status(500).json({ error: "Internal server error" });
     }
 };
@@ -62,7 +41,9 @@ export const refreshPrepQueue = async (req: Request, res: Response) => {
 export const getPrepItems = async (req: Request, res: Response) => {
     const { projectNumber, position } = req.query;
     if (typeof projectNumber !== "string" || typeof position !== "string") {
-        return res.status(400).json({ error: "projectNumber and position are required" });
+        return res
+            .status(400)
+            .json({ error: "projectNumber and position are required" });
     }
     try {
         const checklist = await getNonPtlItemsForOrder(projectNumber, position);
@@ -74,14 +55,21 @@ export const getPrepItems = async (req: Request, res: Response) => {
 };
 
 export const checkPrepItem = async (req: Request, res: Response) => {
-    const { projectNumber, position, itemId, itemDesc, employeeName } = req.body;
+    const { projectNumber, position, itemId, itemDesc, employeeName } =
+        req.body;
     if (!projectNumber || !position || !itemId || !employeeName) {
         return res.status(400).json({
             error: "projectNumber, position, itemId, and employeeName are required",
         });
     }
     try {
-        await recordPrepItemChecked(projectNumber, position, itemId, itemDesc, employeeName);
+        await recordPrepItemChecked(
+            projectNumber,
+            position,
+            itemId,
+            itemDesc,
+            employeeName,
+        );
         const checklist = await getNonPtlItemsForOrder(projectNumber, position);
         res.status(201).json(checklist);
     } catch (error) {
@@ -125,7 +113,10 @@ export const postPrepBaanCodes = async (req: Request, res: Response) => {
         return res.status(400).json({ error: "codes is required" });
     }
     try {
-        const added = await addPrepBaanCodes(codes, typeof description === "string" ? description : undefined);
+        const added = await addPrepBaanCodes(
+            codes,
+            typeof description === "string" ? description : undefined,
+        );
         res.status(201).json({ added, codes: await listPrepBaanCodes() });
     } catch (error) {
         console.error("Error adding prep BAAN codes:", error);

@@ -17,7 +17,7 @@ describe("isApiRequest", () => {
 
     it("matches an API prefix with a sub-path", () => {
         expect(isApiRequest("/workstations/5/render")).toBe(true);
-        expect(isApiRequest("/queue/items")).toBe(true);
+        expect(isApiRequest("/prep-queue/items")).toBe(true);
     });
 
     it("does not match a path that merely starts with the same letters", () => {
@@ -37,7 +37,6 @@ describe("isApiRequest", () => {
         // webFrontend.ts about keeping these in sync.
         expect(API_PATH_PREFIXES).toEqual(
             expect.arrayContaining([
-                "/queue",
                 "/files",
                 "/workstations",
                 "/employees",
@@ -133,8 +132,13 @@ describe("createWebFrontendMiddleware — relative path regression (production i
     let originalCwd: string;
 
     beforeAll(() => {
-        tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "web-frontend-relpath-test-"));
-        fs.writeFileSync(path.join(tmpRoot, "index.html"), "<html>SPA shell</html>");
+        tmpRoot = fs.mkdtempSync(
+            path.join(os.tmpdir(), "web-frontend-relpath-test-"),
+        );
+        fs.writeFileSync(
+            path.join(tmpRoot, "index.html"),
+            "<html>SPA shell</html>",
+        );
         originalCwd = process.cwd();
         // Simulate the real deployment: cwd is the app's working directory,
         // and WEB_BUILD_PATH is a relative path like ".\web-dist" from
@@ -163,11 +167,15 @@ describe("createWebFrontendMiddleware — relative path regression (production i
     });
 
     it("responds with a clean 500 (not a crash) when index.html is missing entirely", async () => {
-        const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-frontend-empty-"));
+        const emptyDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), "web-frontend-empty-"),
+        );
         try {
             const app = express();
             app.use(createWebFrontendMiddleware(emptyDir));
-            app.use((req, res) => res.status(401).json({ error: "Unauthorized" }));
+            app.use((req, res) =>
+                res.status(401).json({ error: "Unauthorized" }),
+            );
 
             const response = await request(app).get("/some/client-route");
             expect(response.status).toBe(500);

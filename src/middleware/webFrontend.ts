@@ -4,7 +4,6 @@ import fs from "fs";
 
 // Keep in sync with the route prefixes actually mounted in index.ts.
 export const API_PATH_PREFIXES = [
-    "/queue",
     "/files",
     "/workstations",
     "/employees",
@@ -66,7 +65,9 @@ export function createWebFrontendMiddleware(
                 console.error(
                     `[WEB] index.html not found at ${indexHtmlPath} — web build looks incomplete or misconfigured.`,
                 );
-                res.status(500).send("Web frontend is misconfigured on the server.");
+                res.status(500).send(
+                    "Web frontend is misconfigured on the server.",
+                );
                 return;
             }
             try {

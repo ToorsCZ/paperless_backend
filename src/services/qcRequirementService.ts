@@ -7,7 +7,8 @@ const RETRY_AFTER_MS = 15 * 60 * 1000;
 const inFlight = new Set<string>();
 const retryAfter = new Map<string, number>();
 
-const key = (projectNumber: string, position: string) => `${projectNumber}||${position}`;
+const key = (projectNumber: string, position: string) =>
+    `${projectNumber}||${position}`;
 
 export interface QcPosition {
     project_number: string;
@@ -32,9 +33,11 @@ export async function getQcRequiredForPositions(
     const result = new Map<string, boolean>();
     if (positions.length === 0) return result;
 
-    const rows: { project_number: string; position: string; qc_required: boolean }[] = await db(
-        "order_qc_requirement",
-    )
+    const rows: {
+        project_number: string;
+        position: string;
+        qc_required: boolean;
+    }[] = await db("order_qc_requirement")
         .whereIn(
             ["project_number", "position"],
             positions.map((p) => [p.project_number, p.position]),
@@ -56,7 +59,11 @@ export async function getQcRequiredForPositions(
     return result;
 }
 
-async function resolveAndStore(db: any, p: QcPosition, k: string): Promise<void> {
+async function resolveAndStore(
+    db: any,
+    p: QcPosition,
+    k: string,
+): Promise<void> {
     try {
         const qcRequired = await lookupQcRequired(p.sales_order!, p.position);
         if (qcRequired === null) {
@@ -64,12 +71,18 @@ async function resolveAndStore(db: any, p: QcPosition, k: string): Promise<void>
             return;
         }
         await db("order_qc_requirement")
-            .insert({ project_number: p.project_number, position: p.position, qc_required: qcRequired })
+            .insert({
+                project_number: p.project_number,
+                position: p.position,
+                qc_required: qcRequired,
+            })
             .onConflict(["project_number", "position"])
             .ignore();
         retryAfter.delete(k);
     } catch (err: any) {
-        console.error(`[QC] Failed to resolve QC requirement for ${k}: ${err.message}`);
+        console.error(
+            `[QC] Failed to resolve QC requirement for ${k}: ${err.message}`,
+        );
         retryAfter.set(k, Date.now() + RETRY_AFTER_MS);
     } finally {
         inFlight.delete(k);

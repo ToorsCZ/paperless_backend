@@ -10,7 +10,9 @@ beforeEach(() => jest.clearAllMocks());
 
 describe("closeOrderInToors", () => {
     it("returns queued=true with the job id once the bridge accepts the job", async () => {
-        mockedPost.mockResolvedValue({ data: { job_id: "job1", status: "queued" } });
+        mockedPost.mockResolvedValue({
+            data: { job_id: "job1", status: "queued" },
+        });
 
         const result = await closeOrderInToors("227789", 1);
 
@@ -26,7 +28,9 @@ describe("closeOrderInToors", () => {
     });
 
     it("does not wait for the job to finish — resolves as soon as the bridge responds", async () => {
-        mockedPost.mockResolvedValue({ data: { job_id: "job1", status: "queued" } });
+        mockedPost.mockResolvedValue({
+            data: { job_id: "job1", status: "queued" },
+        });
 
         const result = await closeOrderInToors("227789", 1);
 
@@ -35,7 +39,9 @@ describe("closeOrderInToors", () => {
     });
 
     it("sends the correct quantity for a Motor batch order (quantity > 1)", async () => {
-        mockedPost.mockResolvedValue({ data: { job_id: "job1", status: "queued" } });
+        mockedPost.mockResolvedValue({
+            data: { job_id: "job1", status: "queued" },
+        });
 
         const result = await closeOrderInToors("230910", 5);
 
@@ -48,7 +54,9 @@ describe("closeOrderInToors", () => {
     });
 
     it("floors a float quantity to the nearest integer", async () => {
-        mockedPost.mockResolvedValue({ data: { job_id: "job1", status: "queued" } });
+        mockedPost.mockResolvedValue({
+            data: { job_id: "job1", status: "queued" },
+        });
 
         await closeOrderInToors("230910", 3.9);
 
@@ -72,7 +80,9 @@ describe("closeOrderInToors", () => {
         const original = process.env.TOORS_SERVICE_URL;
         delete process.env.TOORS_SERVICE_URL;
         jest.resetModules();
-        const { closeOrderInToors: fn } = require("../../services/toorsService");
+        const {
+            closeOrderInToors: fn,
+        } = require("../../services/toorsService");
 
         const result = await fn("227789", 1);
 

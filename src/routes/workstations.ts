@@ -3,7 +3,6 @@ import {
     getWorkstations,
     listWorkplaces,
     receiveOrderUpdate,
-    getWorkstationLog,
     importPbom,
     searchPbomHandler,
     printOrderDocumentsHandler,
@@ -24,7 +23,10 @@ import {
     getStatsHandler,
     createManualCompletion,
 } from "../controllers/completionController";
-import { verifyQcPin, createOrderQcCheck } from "../controllers/qualityControlController";
+import {
+    verifyQcPin,
+    createOrderQcCheck,
+} from "../controllers/qualityControlController";
 import { adminPinAuth } from "../middleware/apiKeyAuth";
 
 const router = Router();
@@ -32,7 +34,6 @@ const router = Router();
 router.get("/", getWorkstations);
 router.get("/workplaces", listWorkplaces);
 router.post("/order-update", receiveOrderUpdate);
-router.get("/log", getWorkstationLog);
 router.post("/import-pbom", importPbom);
 router.get("/search-pbom", searchPbomHandler);
 // Manual (re)print of the order documentation (DOCUMENTS_TYPES), even if

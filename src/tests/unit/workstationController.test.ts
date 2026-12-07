@@ -33,7 +33,6 @@ import {
     searchPbomHandler,
     resolveScanHandler,
     listWorkplaces,
-    getWorkstationLog,
     renderDocument,
     saveEdited,
 } from "../../controllers/workstationController";
@@ -310,8 +309,11 @@ describe("Workstation Controller", () => {
 
             // Masterplan returns no locked rows → all results annotated locked=false
             const mpChain: any = { then: (resolve: any) => resolve([]) };
-            for (const m of ["where", "select", "orWhere"]) mpChain[m] = jest.fn(() => mpChain);
-            (getMasterplanDb as jest.Mock).mockResolvedValue(jest.fn(() => mpChain));
+            for (const m of ["where", "select", "orWhere"])
+                mpChain[m] = jest.fn(() => mpChain);
+            (getMasterplanDb as jest.Mock).mockResolvedValue(
+                jest.fn(() => mpChain),
+            );
 
             await searchPbomHandler(
                 mockRequest as Request,
@@ -320,7 +322,12 @@ describe("Workstation Controller", () => {
 
             expect(searchPbom).toHaveBeenCalledWith("12345");
             expect(mockJson).toHaveBeenCalledWith([
-                { customer_code: 0, order_code: 12345, position_code: 1, locked: false },
+                {
+                    customer_code: 0,
+                    order_code: 12345,
+                    position_code: 1,
+                    locked: false,
+                },
             ]);
         });
 
@@ -365,8 +372,11 @@ describe("Workstation Controller", () => {
             (resolveScan as jest.Mock).mockResolvedValue(mockResults);
 
             const mpChain: any = { then: (resolve: any) => resolve([]) };
-            for (const m of ["where", "select", "orWhere"]) mpChain[m] = jest.fn(() => mpChain);
-            (getMasterplanDb as jest.Mock).mockResolvedValue(jest.fn(() => mpChain));
+            for (const m of ["where", "select", "orWhere"])
+                mpChain[m] = jest.fn(() => mpChain);
+            (getMasterplanDb as jest.Mock).mockResolvedValue(
+                jest.fn(() => mpChain),
+            );
 
             await resolveScanHandler(
                 mockRequest as Request,
@@ -375,7 +385,12 @@ describe("Workstation Controller", () => {
 
             expect(resolveScan).toHaveBeenCalledWith("PROD-999");
             expect(mockJson).toHaveBeenCalledWith([
-                { customer_code: 0, order_code: 12345, position_code: 1, locked: false },
+                {
+                    customer_code: 0,
+                    order_code: 12345,
+                    position_code: 1,
+                    locked: false,
+                },
             ]);
         });
 
@@ -413,90 +428,26 @@ describe("Workstation Controller", () => {
 
     describe("listWorkplaces", () => {
         it("restricts the distinct workplace list to Hardware/Motor", async () => {
-            const chain: any = { then: (resolve: any) => resolve([{ workstation_name: "Hardware" }]) };
+            const chain: any = {
+                then: (resolve: any) =>
+                    resolve([{ workstation_name: "Hardware" }]),
+            };
             chain.distinct = jest.fn(() => chain);
             chain.whereIn = jest.fn(() => chain);
             chain.orderBy = jest.fn(() => chain);
             const db = jest.fn(() => chain);
             (getDb as jest.Mock).mockResolvedValue(db);
 
-            await listWorkplaces(mockRequest as Request, mockResponse as Response);
-
-            expect(chain.whereIn).toHaveBeenCalledWith("workstation_name", ["Hardware", "Motor"]);
-            expect(mockJson).toHaveBeenCalledWith(["Hardware"]);
-        });
-    });
-
-    describe("getWorkstationLog", () => {
-        it("should return logs without filters", async () => {
-            const mockLogs = [
-                {
-                    id: 1,
-                    workstation_name: "WS1",
-                    order_id: "ord1",
-                    action: "STARTED",
-                    order_snapshot: JSON.stringify({ _id: "ord1" }),
-                },
-            ];
-
-            const mockOrderBy = jest.fn().mockReturnValue(thenable(mockLogs));
-            const db = jest.fn();
-            db.mockReturnValue({
-                where: () => ({
-                    orderBy: () => ({ limit: () => thenable(mockLogs) }),
-                }),
-                orderBy: mockOrderBy,
-            });
-            (getDb as jest.Mock).mockResolvedValue(db);
-
-            await getWorkstationLog(
+            await listWorkplaces(
                 mockRequest as Request,
                 mockResponse as Response,
             );
 
-            expect(db).toHaveBeenCalledWith("workstation_log");
-            expect(mockOrderBy).toHaveBeenCalledWith("created_at", "desc");
-            expect(mockJson).toHaveBeenCalledWith([
-                {
-                    id: 1,
-                    workstation_name: "WS1",
-                    order_id: "ord1",
-                    action: "STARTED",
-                    order_snapshot: { _id: "ord1" },
-                },
+            expect(chain.whereIn).toHaveBeenCalledWith("workstation_name", [
+                "Hardware",
+                "Motor",
             ]);
-        });
-
-        it("should filter by workstation name", async () => {
-            mockRequest = { query: { workstation: "WS1" } };
-            const db = jest.fn();
-            const mockWhere = { orderBy: () => thenable([]) };
-            db.mockReturnValue({ where: () => mockWhere, orderBy: mockWhere });
-            (getDb as jest.Mock).mockResolvedValue(db);
-
-            await getWorkstationLog(
-                mockRequest as Request,
-                mockResponse as Response,
-            );
-
-            expect(db).toHaveBeenCalledWith("workstation_log");
-        });
-
-        it("should handle errors", async () => {
-            const db = jest.fn(() => {
-                throw new Error("DB Error");
-            });
-            (getDb as jest.Mock).mockResolvedValue(db);
-
-            await getWorkstationLog(
-                mockRequest as Request,
-                mockResponse as Response,
-            );
-
-            expect(mockStatus).toHaveBeenCalledWith(500);
-            expect(mockJson).toHaveBeenCalledWith({
-                error: "Internal server error",
-            });
+            expect(mockJson).toHaveBeenCalledWith(["Hardware"]);
         });
     });
 

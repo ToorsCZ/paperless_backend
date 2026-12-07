@@ -302,19 +302,29 @@ describe("Workstation Service", () => {
     // db.raw() calls other blocks make, caught by their own try/catch), this
     // group builds a full mock so the actual upsert args can be inspected.
     describe("cycle_timings (recordCycleTiming)", () => {
-        function buildDb(capture: { table?: string; insertArgs?: any; mergeArgs?: any }) {
+        function buildDb(capture: {
+            table?: string;
+            insertArgs?: any;
+            mergeArgs?: any;
+        }) {
             const db = Object.assign(jest.fn(), {
                 fn: { now: jest.fn(() => "NOW()") },
                 raw: jest.fn((sql: string) => ({ __raw: sql })),
             });
             db.mockImplementation((table: string) => {
-                if (table === "workstation_log") return { insert: () => thenable(undefined) };
-                if (table === "order_cycle_state") return orderCycleStateTable();
+                if (table === "workstation_log")
+                    return { insert: () => thenable(undefined) };
+                if (table === "order_cycle_state")
+                    return orderCycleStateTable();
                 if (table === "workstations") return workstationsTable();
                 if (table === "document_print_log") {
                     return {
                         where: () => ({ first: () => thenable(null) }),
-                        insert: () => ({ onConflict: () => ({ ignore: () => thenable(undefined) }) }),
+                        insert: () => ({
+                            onConflict: () => ({
+                                ignore: () => thenable(undefined),
+                            }),
+                        }),
                     };
                 }
                 if (table === "cycle_timings") {
@@ -326,7 +336,10 @@ describe("Workstation Service", () => {
                                 onConflict: (cols: string[]) => ({
                                     merge: (mergeArgs: any) => {
                                         capture.mergeArgs = mergeArgs;
-                                        expect(cols).toEqual(["order_id", "cycle_index"]);
+                                        expect(cols).toEqual([
+                                            "order_id",
+                                            "cycle_index",
+                                        ]);
                                         return thenable(undefined);
                                     },
                                 }),
@@ -368,7 +381,10 @@ describe("Workstation Service", () => {
         it("upserts finished_at (not started_at) on a FINISHED event", async () => {
             const capture: any = {};
             (getDb as jest.Mock).mockResolvedValue(buildDb(capture));
-            const finishedUpdate = { ...mockUpdate, action: "FINISHED" as const };
+            const finishedUpdate = {
+                ...mockUpdate,
+                action: "FINISHED" as const,
+            };
 
             await handleOrderUpdate(finishedUpdate);
 
@@ -382,8 +398,10 @@ describe("Workstation Service", () => {
         it("does not let a cycle_timings failure break the rest of handleOrderUpdate", async () => {
             const db = jest.fn();
             db.mockImplementation((table: string) => {
-                if (table === "workstation_log") return { insert: () => thenable(undefined) };
-                if (table === "order_cycle_state") return orderCycleStateTable();
+                if (table === "workstation_log")
+                    return { insert: () => thenable(undefined) };
+                if (table === "order_cycle_state")
+                    return orderCycleStateTable();
                 if (table === "workstations") return workstationsTable();
                 if (table === "cycle_timings") throw new Error("boom");
                 return {};
@@ -454,17 +472,35 @@ describe("Workstation Service", () => {
 
     describe("printOrderDocuments", () => {
         it("prints whatever doc_manager has even when the order was already printed, and marks it printed", async () => {
-            (axios.get as jest.Mock).mockImplementation((_url: string, opts: any) =>
-                Promise.resolve(
-                    opts.params.document_type === 4 ?
-                        { status: 200, headers: { "content-disposition": 'filename="decl.pdf"' }, data: Buffer.from("%PDF") }
-                    :   { status: 404, headers: {}, data: Buffer.alloc(0) },
-                ),
+            (axios.get as jest.Mock).mockImplementation(
+                (_url: string, opts: any) =>
+                    Promise.resolve(
+                        opts.params.document_type === 4
+                            ? {
+                                  status: 200,
+                                  headers: {
+                                      "content-disposition":
+                                          'filename="decl.pdf"',
+                                  },
+                                  data: Buffer.from("%PDF"),
+                              }
+                            : {
+                                  status: 404,
+                                  headers: {},
+                                  data: Buffer.alloc(0),
+                              },
+                    ),
             );
-            const insert = jest.fn(() => ({ onConflict: () => ({ ignore: () => Promise.resolve() }) }));
+            const insert = jest.fn(() => ({
+                onConflict: () => ({ ignore: () => Promise.resolve() }),
+            }));
             const db = jest.fn((table: string) => {
                 // Already printed — the manual print must not care.
-                if (table === "document_print_log") return { where: () => ({ first: () => thenable({ id: 1 }) }), insert };
+                if (table === "document_print_log")
+                    return {
+                        where: () => ({ first: () => thenable({ id: 1 }) }),
+                        insert,
+                    };
                 return {};
             });
             (getDb as jest.Mock).mockResolvedValue(db);
@@ -472,12 +508,19 @@ describe("Workstation Service", () => {
             expect(await printOrderDocuments("PN-001", "01")).toBe(1);
             await new Promise((r) => setImmediate(r)); // background print + log
             expect(insert).toHaveBeenCalledWith(
-                expect.objectContaining({ project_number: "PN-001", position: "01" }),
+                expect.objectContaining({
+                    project_number: "PN-001",
+                    position: "01",
+                }),
             );
         });
 
         it("returns 0 and prints nothing when doc_manager has no documents", async () => {
-            (axios.get as jest.Mock).mockResolvedValue({ status: 404, headers: {}, data: Buffer.alloc(0) });
+            (axios.get as jest.Mock).mockResolvedValue({
+                status: 404,
+                headers: {},
+                data: Buffer.alloc(0),
+            });
             const db = jest.fn();
             (getDb as jest.Mock).mockResolvedValue(db);
 
@@ -498,8 +541,7 @@ describe("Workstation Service", () => {
                     }
                     if (url.includes("/api/documents/fetch")) {
                         // Only position "01" has a BOM (Hardware) — "02" has none.
-                        const { position_code, document_type } =
-                            config.params;
+                        const { position_code, document_type } = config.params;
                         const hasDoc =
                             position_code === "01" && document_type === 14;
                         return Promise.resolve({
@@ -571,10 +613,15 @@ describe("Workstation Service", () => {
                 jest.fn(() => chain(undefined)),
             );
             (axios.get as jest.Mock).mockImplementation((url: string) => {
-                if (url.includes("/positions")) return Promise.resolve({ data: ["01"] });
-                if (url.includes("/orders")) return Promise.resolve({ data: ["12345"] });
+                if (url.includes("/positions"))
+                    return Promise.resolve({ data: ["01"] });
+                if (url.includes("/orders"))
+                    return Promise.resolve({ data: ["12345"] });
                 if (url.includes("/api/documents/fetch"))
-                    return Promise.resolve({ status: 200, data: { destroy: jest.fn() } });
+                    return Promise.resolve({
+                        status: 200,
+                        data: { destroy: jest.fn() },
+                    });
                 return Promise.resolve({ data: [] });
             });
 
@@ -597,12 +644,19 @@ describe("Workstation Service", () => {
         });
 
         it("falls back to the search when the Norms database is unavailable", async () => {
-            (getNormsDb as jest.Mock).mockRejectedValue(new Error("connection refused"));
+            (getNormsDb as jest.Mock).mockRejectedValue(
+                new Error("connection refused"),
+            );
             (axios.get as jest.Mock).mockImplementation((url: string) => {
-                if (url.includes("/positions")) return Promise.resolve({ data: ["01"] });
-                if (url.includes("/orders")) return Promise.resolve({ data: ["12345"] });
+                if (url.includes("/positions"))
+                    return Promise.resolve({ data: ["01"] });
+                if (url.includes("/orders"))
+                    return Promise.resolve({ data: ["12345"] });
                 if (url.includes("/api/documents/fetch"))
-                    return Promise.resolve({ status: 200, data: { destroy: jest.fn() } });
+                    return Promise.resolve({
+                        status: 200,
+                        data: { destroy: jest.fn() },
+                    });
                 return Promise.resolve({ data: [] });
             });
 

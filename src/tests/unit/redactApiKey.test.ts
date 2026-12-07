@@ -2,9 +2,9 @@ import { redactApiKey } from "../../utils/redactApiKey";
 
 describe("redactApiKey", () => {
     it("masks a ?apiKey= query param", () => {
-        expect(redactApiKey("/workstations/documents/1/render?apiKey=secret123")).toBe(
-            "/workstations/documents/1/render?apiKey=***",
-        );
+        expect(
+            redactApiKey("/workstations/documents/1/render?apiKey=secret123"),
+        ).toBe("/workstations/documents/1/render?apiKey=***");
     });
 
     it("masks a &apiKey= param that isn't first in the query string", () => {
@@ -14,7 +14,9 @@ describe("redactApiKey", () => {
     });
 
     it("is case-insensitive on the param name", () => {
-        expect(redactApiKey("/render?ApiKey=secret123")).toBe("/render?ApiKey=***");
+        expect(redactApiKey("/render?ApiKey=secret123")).toBe(
+            "/render?ApiKey=***",
+        );
     });
 
     it("leaves URLs without an apiKey param untouched", () => {

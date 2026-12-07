@@ -64,7 +64,12 @@ describe("Workstation API Integration", () => {
             // WS1 has no current order, so it gets the 1/1 default cycle
             // fields getWorkstations now always includes.
             expect(response.body).toEqual([
-                { ...mockWorkstations[0], cycle_index: 1, total_cycles: 1, locked: false },
+                {
+                    ...mockWorkstations[0],
+                    cycle_index: 1,
+                    total_cycles: 1,
+                    locked: false,
+                },
             ]);
         });
     });
@@ -166,8 +171,11 @@ describe("Workstation API Integration", () => {
 
             // Masterplan returns no locked rows
             const mpChain: any = { then: (resolve: any) => resolve([]) };
-            for (const m of ["where", "select", "orWhere"]) mpChain[m] = jest.fn(() => mpChain);
-            (getMasterplanDb as jest.Mock).mockResolvedValue(jest.fn(() => mpChain));
+            for (const m of ["where", "select", "orWhere"])
+                mpChain[m] = jest.fn(() => mpChain);
+            (getMasterplanDb as jest.Mock).mockResolvedValue(
+                jest.fn(() => mpChain),
+            );
 
             const response = await request(app)
                 .get("/workstations/search-pbom")
@@ -175,7 +183,12 @@ describe("Workstation API Integration", () => {
 
             expect(response.status).toBe(200);
             expect(response.body).toEqual([
-                { customer_code: 0, order_code: 12345, position_code: 1, locked: false },
+                {
+                    customer_code: 0,
+                    order_code: 12345,
+                    position_code: 1,
+                    locked: false,
+                },
             ]);
         });
 
@@ -188,28 +201,6 @@ describe("Workstation API Integration", () => {
             expect(response.body).toEqual({
                 error: "order_code query parameter is required",
             });
-        });
-    });
-
-    describe("GET /workstations/log", () => {
-        it("should return 200 with logs", async () => {
-            const mockLogs = [
-                {
-                    id: 1,
-                    workstation_name: "WS1",
-                    order_id: "ord1",
-                    action: "STARTED",
-                    order_snapshot: null,
-                },
-            ];
-            const db = jest.fn();
-            db.mockReturnValue({ orderBy: () => thenable(mockLogs) });
-            (getDb as jest.Mock).mockResolvedValue(db);
-
-            const response = await request(app).get("/workstations/log");
-
-            expect(response.status).toBe(200);
-            expect(response.body).toEqual(mockLogs);
         });
     });
 });

@@ -4,12 +4,14 @@ import path from "path";
 import os from "os";
 import crypto from "crypto";
 import { getDb, getNormsDb } from "../config/database";
-import { handleLabelPrinting, normalizeWorkplace } from "./labelPrintingService";
+import {
+    handleLabelPrinting,
+    normalizeWorkplace,
+} from "./labelPrintingService";
 import { checkMotorOrderForAutoFinish } from "./motorOrderService";
 import { checkLockOnStart } from "./masterplanLockService";
 import { isPrintingEnabled } from "./printSettingsService";
 import {
-    DOCUMENT_TYPES,
     BOM_DOCUMENT_TYPES,
     documentTypeName,
     resolvePbomTypeForWorkplace,
@@ -122,7 +124,10 @@ export function motorCycleRange(
     const start = maxCycle * (cycleIndex - 1);
     const remaining = Math.max(0, (quantity || 0) - start);
     const isLastCycle = cycleIndex >= totalCycles;
-    return { start, count: isLastCycle ? remaining : Math.min(maxCycle, remaining) };
+    return {
+        start,
+        count: isLastCycle ? remaining : Math.min(maxCycle, remaining),
+    };
 }
 
 /**
@@ -174,14 +179,17 @@ export async function getInFlightCyclesForOrder(
     orderId: string,
 ): Promise<{ cycleIndex: number; totalCycles: number }[]> {
     const db = await getDb();
-    const rows: { cycle_index: number; total_cycles: number; action: string }[] =
-        await db("workstation_log")
-            .select("cycle_index", "total_cycles", "action")
-            .where({ order_id: orderId })
-            .orderBy([
-                { column: "created_at", order: "asc" },
-                { column: "id", order: "asc" },
-            ]);
+    const rows: {
+        cycle_index: number;
+        total_cycles: number;
+        action: string;
+    }[] = await db("workstation_log")
+        .select("cycle_index", "total_cycles", "action")
+        .where({ order_id: orderId })
+        .orderBy([
+            { column: "created_at", order: "asc" },
+            { column: "id", order: "asc" },
+        ]);
 
     const inFlight = new Map<number, number>(); // cycle_index -> total_cycles
     for (const row of rows) {
@@ -276,7 +284,9 @@ async function recordCycleTiming(
         .onConflict(["order_id", "cycle_index"])
         .merge({
             ...shared,
-            [field]: db.raw(`COALESCE(cycle_timings.${field}, EXCLUDED.${field})`),
+            [field]: db.raw(
+                `COALESCE(cycle_timings.${field}, EXCLUDED.${field})`,
+            ),
             updated_at: db.fn.now(),
         });
 }
@@ -346,7 +356,10 @@ export const handleOrderUpdate = async (update: OrderUpdate) => {
                 );
             }
         } catch (err: any) {
-            console.error(`[WORKSTATIONS] Failed to save cycle state for order ${orderId}:`, err);
+            console.error(
+                `[WORKSTATIONS] Failed to save cycle state for order ${orderId}:`,
+                err,
+            );
         }
 
         // Record when this specific cycle started/finished, for employee
@@ -392,7 +405,10 @@ export const handleOrderUpdate = async (update: OrderUpdate) => {
                     "current_order_data LIKE ?",
                     [`%\"_id\":\"${orderId}\"%`],
                 );
-                const matchingRows = new Map<number, { id: number; name: string }>();
+                const matchingRows = new Map<
+                    number,
+                    { id: number; name: string }
+                >();
                 for (const row of [...matchingById, ...matchingByJson]) {
                     matchingRows.set(row.id, { id: row.id, name: row.name });
                 }
@@ -401,7 +417,10 @@ export const handleOrderUpdate = async (update: OrderUpdate) => {
                 if (matches.length === 1) {
                     await db("workstations")
                         .where({ id: matches[0]!.id })
-                        .update({ current_order_id: null, current_order_data: null });
+                        .update({
+                            current_order_id: null,
+                            current_order_data: null,
+                        });
                     console.log(
                         `[WORKSTATIONS] Cleared order ${orderId} from workstation ${matches[0]!.name} (unambiguous match)`,
                     );
@@ -410,15 +429,19 @@ export const handleOrderUpdate = async (update: OrderUpdate) => {
                         ...m,
                         seq: parseWorkstationSequence(m.name),
                     }));
-                    const lastStation =
-                        parsed.every((m) => m.seq !== null) ?
-                            parsed.reduce((a, b) => ((b.seq as number) > (a.seq as number) ? b : a))
-                        :   null;
+                    const lastStation = parsed.every((m) => m.seq !== null)
+                        ? parsed.reduce((a, b) =>
+                              (b.seq as number) > (a.seq as number) ? b : a,
+                          )
+                        : null;
 
                     if (lastStation) {
                         await db("workstations")
                             .where({ id: lastStation.id })
-                            .update({ current_order_id: null, current_order_data: null });
+                            .update({
+                                current_order_id: null,
+                                current_order_data: null,
+                            });
                         console.log(
                             `[WORKSTATIONS] Order ${orderId} matched ${matches.length} workstations ` +
                                 `(${matches.map((m) => m.name).join(", ")}) — cleared ${lastStation.name} as the last ` +
@@ -433,7 +456,10 @@ export const handleOrderUpdate = async (update: OrderUpdate) => {
                     }
                 }
             } catch (err: any) {
-                console.error(`[WORKSTATIONS] Failed to clear finished order ${orderId}:`, err);
+                console.error(
+                    `[WORKSTATIONS] Failed to clear finished order ${orderId}:`,
+                    err,
+                );
             }
         }
 
@@ -458,7 +484,10 @@ export const handleOrderUpdate = async (update: OrderUpdate) => {
                         }
                     })
                     .catch((err) =>
-                        console.error("[MOTOR] Error in auto-finish check:", err),
+                        console.error(
+                            "[MOTOR] Error in auto-finish check:",
+                            err,
+                        ),
                     );
             }
         }
@@ -573,7 +602,10 @@ async function printDocumentsForOrder(order: OrderUpdate["order"]) {
  * independently (200 or 404); a sequential loop added one full round-trip
  * per type even for types that 404 immediately.
  */
-async function fetchOrderDocuments(order: OrderUpdate["order"], orderCode: string): Promise<string[]> {
+async function fetchOrderDocuments(
+    order: OrderUpdate["order"],
+    orderCode: string,
+): Promise<string[]> {
     const typesCsv = process.env.DOCUMENTS_TYPES || "14,4,5,21";
     const typeIds = typesCsv
         .split(",")
@@ -583,7 +615,9 @@ async function fetchOrderDocuments(order: OrderUpdate["order"], orderCode: strin
     const fetchResults = await Promise.all(
         typeIds.map((typeId) => fetchDocumentsByType(order, orderCode, typeId)),
     );
-    fetchResults.forEach((docs, i) => console.log(`Found ${docs.length} documents of type ${typeIds[i]}`));
+    fetchResults.forEach((docs, i) =>
+        console.log(`Found ${docs.length} documents of type ${typeIds[i]}`),
+    );
     return fetchResults.flat();
 }
 
@@ -595,7 +629,10 @@ async function fetchOrderDocuments(order: OrderUpdate["order"], orderCode: strin
  * the background, like the STARTED flow, since rendering several PDFs
  * takes longer than a tablet request should wait.
  */
-export async function printOrderDocuments(projectNumber: string, position: string): Promise<number> {
+export async function printOrderDocuments(
+    projectNumber: string,
+    position: string,
+): Promise<number> {
     const order = {
         _id: `manual:${projectNumber}:${position}`,
         projectNumber,
@@ -606,11 +643,18 @@ export async function printOrderDocuments(projectNumber: string, position: strin
 
     const docs = await fetchOrderDocuments(order, projectNumber);
     if (docs.length > 0) {
-        console.log(`[DOCS] Manual print of ${docs.length} documents for ${projectNumber}/${position}`);
+        console.log(
+            `[DOCS] Manual print of ${docs.length} documents for ${projectNumber}/${position}`,
+        );
         triggerPrinting(docs, order)
             // A first print by hand counts — STARTED then won't print them again.
             .then(() => recordDocumentPrint(projectNumber, position, order._id))
-            .catch((err) => console.error(`[DOCS] Manual print of ${projectNumber}/${position} failed:`, err));
+            .catch((err) =>
+                console.error(
+                    `[DOCS] Manual print of ${projectNumber}/${position} failed:`,
+                    err,
+                ),
+            );
     }
     return docs.length;
 }
@@ -640,8 +684,10 @@ async function fetchDocumentsByType(
 
         const cd = response.headers["content-disposition"] || "";
         const fileNameMatch = cd.match(/filename="?(.+?)"?$/);
+        // basename: the header comes from another server — never let it
+        // steer the temp file outside tmpdir.
         const fileName = fileNameMatch
-            ? fileNameMatch[1]!.trim()
+            ? path.basename(fileNameMatch[1]!.trim())
             : `${orderCode}_${order.position}_${documentType}.pdf`;
 
         const tmpPath = path.join(
@@ -906,7 +952,8 @@ export const listAvailablePbomTypes = async (
                     },
                     responseType: "stream",
                     timeout: 8000,
-                    validateStatus: (status) => status === 200 || status === 404,
+                    validateStatus: (status) =>
+                        status === 200 || status === 404,
                 });
                 if (res.status === 200) {
                     res.data.destroy(); // we only need to know it exists, not its content
@@ -964,7 +1011,9 @@ async function triggerPrinting(
     };
 
     if (!DOCUMENTS_PRINTER_HOST || !isPrintingEnabled()) {
-        const reason = !DOCUMENTS_PRINTER_HOST ? "DOCUMENTS_PRINTER_HOST empty" : "printing disabled via live config";
+        const reason = !DOCUMENTS_PRINTER_HOST
+            ? "DOCUMENTS_PRINTER_HOST empty"
+            : "printing disabled via live config";
         console.log(
             `[PRINT] [DRY RUN] (${reason}) — would print ${filePaths.length} documents for order ${order.productOrder} (${order.salesOrder}/${order.position}):`,
         );

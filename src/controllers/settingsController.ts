@@ -1,5 +1,8 @@
 import { Request, Response } from "express";
-import { isPrintingEnabled, setPrintingEnabled } from "../services/printSettingsService";
+import {
+    isPrintingEnabled,
+    setPrintingEnabled,
+} from "../services/printSettingsService";
 
 export const getPrintingSetting = async (req: Request, res: Response) => {
     res.json({ enabled: isPrintingEnabled() });

@@ -42,8 +42,18 @@ const SAMPLE_ORDER = {
     quantity: 1,
     maxCycle: 5,
     items: [
-        { itemID: "T09-051-10-0045", itemDesc: "motor", itemQuantity: 1, unit: "pcs" },
-        { itemID: "T09-010-80-0023", itemDesc: "label", itemQuantity: 1, unit: "pcs" },
+        {
+            itemID: "T09-051-10-0045",
+            itemDesc: "motor",
+            itemQuantity: 1,
+            unit: "pcs",
+        },
+        {
+            itemID: "T09-010-80-0023",
+            itemDesc: "label",
+            itemQuantity: 1,
+            unit: "pcs",
+        },
     ],
 };
 
@@ -60,7 +70,8 @@ const SAMPLE_UPDATE: any = {
         salesOrder: "604736",
         position: "10",
         workplace: "Motor",
-        filename: "/home/pickalvat/Data/order_data/PRODUCED/STANDARD/604736_10_230910_Motor.json",
+        filename:
+            "/home/pickalvat/Data/order_data/PRODUCED/STANDARD/604736_10_230910_Motor.json",
         quantity: 1,
         maxCycle: 5,
         type: "STANDARD",
@@ -75,15 +86,21 @@ const SAMPLE_UPDATE: any = {
 
 function mockPartsXlsx(ids: string[]) {
     (fs.existsSync as jest.Mock).mockReturnValue(true);
-    (XLSXMock.readFile as jest.Mock).mockReturnValue({ SheetNames: ["Sheet1"], Sheets: { Sheet1: {} } });
+    (XLSXMock.readFile as jest.Mock).mockReturnValue({
+        SheetNames: ["Sheet1"],
+        Sheets: { Sheet1: {} },
+    });
     mockSheetToJson.mockReturnValue([["ItemID"], ...ids.map((id) => [id])]);
 }
 
 describe("resolveOrderFilePath", () => {
-    const LINUX_PATH = "/home/pickalvat/Data/order_data/PRODUCED/STANDARD/604736_10_230910_Motor.json";
+    const LINUX_PATH =
+        "/home/pickalvat/Data/order_data/PRODUCED/STANDARD/604736_10_230910_Motor.json";
 
     it("returns the primary path when it exists", () => {
-        (fs.existsSync as jest.Mock).mockImplementation((p: string) => !p.includes("HISTORY"));
+        (fs.existsSync as jest.Mock).mockImplementation(
+            (p: string) => !p.includes("HISTORY"),
+        );
         const result = resolveOrderFilePath(LINUX_PATH);
         expect(result).not.toBeNull();
         expect(result).toContain("PRODUCED");
@@ -91,7 +108,9 @@ describe("resolveOrderFilePath", () => {
     });
 
     it("falls back to HISTORY\\OK path when primary doesn't exist", () => {
-        (fs.existsSync as jest.Mock).mockImplementation((p: string) => p.includes("HISTORY"));
+        (fs.existsSync as jest.Mock).mockImplementation((p: string) =>
+            p.includes("HISTORY"),
+        );
         const result = resolveOrderFilePath(LINUX_PATH);
         expect(result).not.toBeNull();
         expect(result).toContain("HISTORY");
@@ -106,19 +125,25 @@ describe("resolveOrderFilePath", () => {
 
 describe("readOrderFile", () => {
     it("parses a valid order JSON file", () => {
-        (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify(SAMPLE_ORDER));
+        (fs.readFileSync as jest.Mock).mockReturnValue(
+            JSON.stringify(SAMPLE_ORDER),
+        );
         const result = readOrderFile("/some/path.json");
         expect(result?.productOrder).toBe("230910");
         expect(result?.items).toHaveLength(2);
     });
 
     it("returns null and doesn't throw on invalid JSON", () => {
-        (fs.readFileSync as jest.Mock).mockImplementation(() => { throw new Error("ENOENT"); });
+        (fs.readFileSync as jest.Mock).mockImplementation(() => {
+            throw new Error("ENOENT");
+        });
         expect(readOrderFile("/some/missing.json")).toBeNull();
     });
 
     it("strips a leading UTF-8 BOM before parsing (real order files have one)", () => {
-        (fs.readFileSync as jest.Mock).mockReturnValue("﻿" + JSON.stringify(SAMPLE_ORDER));
+        (fs.readFileSync as jest.Mock).mockReturnValue(
+            "﻿" + JSON.stringify(SAMPLE_ORDER),
+        );
         const result = readOrderFile("/some/path.json");
         expect(result?.productOrder).toBe("230910");
     });
@@ -172,8 +197,12 @@ describe("isKnownPtlPart", () => {
 
 describe("checkMotorOrderForAutoFinish", () => {
     it("returns a synthetic FINISHED event for a non-PTL order", async () => {
-        (fs.existsSync as jest.Mock).mockImplementation((p: string) => !p.includes("HISTORY"));
-        (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify(SAMPLE_ORDER));
+        (fs.existsSync as jest.Mock).mockImplementation(
+            (p: string) => !p.includes("HISTORY"),
+        );
+        (fs.readFileSync as jest.Mock).mockReturnValue(
+            JSON.stringify(SAMPLE_ORDER),
+        );
         mockPartsXlsx(["UNRELATED-PART"]);
 
         const result = await checkMotorOrderForAutoFinish(SAMPLE_UPDATE);
@@ -185,8 +214,12 @@ describe("checkMotorOrderForAutoFinish", () => {
     });
 
     it("returns null for a normal PTL order (item found in parts.xlsx)", async () => {
-        (fs.existsSync as jest.Mock).mockImplementation((p: string) => !p.includes("HISTORY"));
-        (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify(SAMPLE_ORDER));
+        (fs.existsSync as jest.Mock).mockImplementation(
+            (p: string) => !p.includes("HISTORY"),
+        );
+        (fs.readFileSync as jest.Mock).mockReturnValue(
+            JSON.stringify(SAMPLE_ORDER),
+        );
         mockPartsXlsx(["T09-051-10-0045"]);
 
         const result = await checkMotorOrderForAutoFinish(SAMPLE_UPDATE);
@@ -200,7 +233,10 @@ describe("checkMotorOrderForAutoFinish", () => {
     });
 
     it("returns null when the update has no filename", async () => {
-        const noFilename = { ...SAMPLE_UPDATE, order: { ...SAMPLE_UPDATE.order, filename: "" } };
+        const noFilename = {
+            ...SAMPLE_UPDATE,
+            order: { ...SAMPLE_UPDATE.order, filename: "" },
+        };
         expect(await checkMotorOrderForAutoFinish(noFilename)).toBeNull();
     });
 });

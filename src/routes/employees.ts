@@ -42,8 +42,16 @@ router.post("/admin/:id/restore", adminPinAuth, restoreEmployee);
 router.get("/admin/quality-engineers", adminPinAuth, getQualityEngineers);
 router.post("/admin/quality-engineers", adminPinAuth, postQualityEngineer);
 router.put("/admin/quality-engineers/:id", adminPinAuth, putQualityEngineer);
-router.post("/admin/quality-engineers/:id/hide", adminPinAuth, hideQualityEngineer);
-router.post("/admin/quality-engineers/:id/restore", adminPinAuth, restoreQualityEngineer);
+router.post(
+    "/admin/quality-engineers/:id/hide",
+    adminPinAuth,
+    hideQualityEngineer,
+);
+router.post(
+    "/admin/quality-engineers/:id/restore",
+    adminPinAuth,
+    restoreQualityEngineer,
+);
 
 // Which BAAN codes the prep checklist shows (see ptlPlanService). A plain
 // delete is fine here — it's a setting, not history anyone refers back to.

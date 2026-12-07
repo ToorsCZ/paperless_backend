@@ -48,5 +48,7 @@ export async function setPrintingEnabled(enabled: boolean): Promise<void> {
         .merge({ enabled, updated_at: db.fn.now() });
     cachedEnabled = enabled;
     loaded = true;
-    console.log(`[PRINT] Printing ${enabled ? "ENABLED" : "DISABLED"} via live config`);
+    console.log(
+        `[PRINT] Printing ${enabled ? "ENABLED" : "DISABLED"} via live config`,
+    );
 }

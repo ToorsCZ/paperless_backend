@@ -26,7 +26,9 @@ describe("getQcRequiredForPositions", () => {
     beforeEach(() => jest.clearAllMocks());
 
     it("returns cached answers without touching the network share", async () => {
-        const { db } = mockDb([{ project_number: "P1", position: "10", qc_required: true }]);
+        const { db } = mockDb([
+            { project_number: "P1", position: "10", qc_required: true },
+        ]);
 
         const result = await getQcRequiredForPositions(db, [
             { project_number: "P1", position: "10", sales_order: "SO1" },
@@ -47,13 +49,19 @@ describe("getQcRequiredForPositions", () => {
 
         expect(result.has("P2||20")).toBe(false);
         expect(lookupQcRequired).toHaveBeenCalledWith("SO2", "20");
-        expect(insert).toHaveBeenCalledWith({ project_number: "P2", position: "20", qc_required: true });
+        expect(insert).toHaveBeenCalledWith({
+            project_number: "P2",
+            position: "20",
+            qc_required: true,
+        });
     });
 
     it("doesn't store an unresolvable answer, and doesn't retry it on the very next poll", async () => {
         const { db, insert } = mockDb([]);
         (lookupQcRequired as jest.Mock).mockResolvedValue(null);
-        const positions = [{ project_number: "P3", position: "30", sales_order: "SO3" }];
+        const positions = [
+            { project_number: "P3", position: "30", sales_order: "SO3" },
+        ];
 
         await getQcRequiredForPositions(db, positions);
         await flush();
@@ -67,7 +75,9 @@ describe("getQcRequiredForPositions", () => {
     it("skips positions without a sales order (no CSV to look up)", async () => {
         const { db } = mockDb([]);
 
-        await getQcRequiredForPositions(db, [{ project_number: "P4", position: "40", sales_order: null }]);
+        await getQcRequiredForPositions(db, [
+            { project_number: "P4", position: "40", sales_order: null },
+        ]);
         await flush();
 
         expect(lookupQcRequired).not.toHaveBeenCalled();

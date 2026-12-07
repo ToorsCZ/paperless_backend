@@ -24,6 +24,7 @@ import {
     isValidCheckStatus,
     isValidCompletionStatus,
     getCompletionQueue,
+    DuplicateCompletionError,
 } from "../../services/completionService";
 import { buildPrepLabelPdf } from "../../services/documentPrinterService";
 import { closeOrderInToors } from "../../services/toorsService";
@@ -44,8 +45,15 @@ describe("Completion Controller", () => {
         mockSend = jest.fn();
         mockSetHeader = jest.fn();
         mockStatus = jest.fn(() => mockResponse as Response);
-        mockResponse = { json: mockJson, status: mockStatus, send: mockSend, setHeader: mockSetHeader };
-        (buildPrepLabelPdf as jest.Mock).mockReturnValue(Buffer.from("%PDF-fake"));
+        mockResponse = {
+            json: mockJson,
+            status: mockStatus,
+            send: mockSend,
+            setHeader: mockSetHeader,
+        };
+        (buildPrepLabelPdf as jest.Mock).mockReturnValue(
+            Buffer.from("%PDF-fake"),
+        );
         // isValidCheckStatus is auto-mocked (jest.mock with no factory), so
         // it returns undefined by default — real "ok"/"issue" checks would
         // otherwise always fail the controller's validation gate. Its own
@@ -54,7 +62,10 @@ describe("Completion Controller", () => {
         // actually being exercised.
         (isValidCheckStatus as unknown as jest.Mock).mockReturnValue(true);
         (isValidCompletionStatus as unknown as jest.Mock).mockReturnValue(true);
-        (closeOrderInToors as jest.Mock).mockResolvedValue({ queued: true, order_number: "PO1" });
+        (closeOrderInToors as jest.Mock).mockResolvedValue({
+            queued: true,
+            order_number: "PO1",
+        });
         (getOrderCycleSnapshot as jest.Mock).mockResolvedValue(null);
     });
 
@@ -62,7 +73,10 @@ describe("Completion Controller", () => {
         it("should return 400 if required fields are missing", async () => {
             mockRequest = { body: { projectNumber: "P1" } };
 
-            await createPrepLabel(mockRequest as Request, mockResponse as Response);
+            await createPrepLabel(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(mockStatus).toHaveBeenCalledWith(400);
             expect(mockJson).toHaveBeenCalledWith({
@@ -73,14 +87,36 @@ describe("Completion Controller", () => {
 
         it("defaults totalCycles to 1 when not provided", async () => {
             mockRequest = {
-                body: { projectNumber: "P1", position: "10", employeeName: "Jan Novak" },
+                body: {
+                    projectNumber: "P1",
+                    position: "10",
+                    employeeName: "Jan Novak",
+                },
             };
 
-            await createPrepLabel(mockRequest as Request, mockResponse as Response);
+            await createPrepLabel(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
-            expect(buildPrepLabelPdf).toHaveBeenCalledWith("P1", "10", "Jan Novak", 1, null, null);
-            expect(recordOrderPreparation).toHaveBeenCalledWith("P1", "10", "Jan Novak", 1);
-            expect(mockSetHeader).toHaveBeenCalledWith("Content-Type", "application/pdf");
+            expect(buildPrepLabelPdf).toHaveBeenCalledWith(
+                "P1",
+                "10",
+                "Jan Novak",
+                1,
+                null,
+                null,
+            );
+            expect(recordOrderPreparation).toHaveBeenCalledWith(
+                "P1",
+                "10",
+                "Jan Novak",
+                1,
+            );
+            expect(mockSetHeader).toHaveBeenCalledWith(
+                "Content-Type",
+                "application/pdf",
+            );
             expect(mockSend).toHaveBeenCalled();
         });
 
@@ -94,10 +130,25 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createPrepLabel(mockRequest as Request, mockResponse as Response);
+            await createPrepLabel(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
-            expect(buildPrepLabelPdf).toHaveBeenCalledWith("P1", "10", "Jan Novak", 3, null, null);
-            expect(recordOrderPreparation).toHaveBeenCalledWith("P1", "10", "Jan Novak", 3);
+            expect(buildPrepLabelPdf).toHaveBeenCalledWith(
+                "P1",
+                "10",
+                "Jan Novak",
+                3,
+                null,
+                null,
+            );
+            expect(recordOrderPreparation).toHaveBeenCalledWith(
+                "P1",
+                "10",
+                "Jan Novak",
+                3,
+            );
         });
 
         it("floors a non-integer totalCycles and ignores a non-positive one", async () => {
@@ -109,11 +160,23 @@ describe("Completion Controller", () => {
                     totalCycles: 2.9,
                 },
             };
-            await createPrepLabel(mockRequest as Request, mockResponse as Response);
-            expect(buildPrepLabelPdf).toHaveBeenCalledWith("P1", "10", "Jan Novak", 2, null, null);
+            await createPrepLabel(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
+            expect(buildPrepLabelPdf).toHaveBeenCalledWith(
+                "P1",
+                "10",
+                "Jan Novak",
+                2,
+                null,
+                null,
+            );
 
             jest.clearAllMocks();
-            (buildPrepLabelPdf as jest.Mock).mockReturnValue(Buffer.from("%PDF-fake"));
+            (buildPrepLabelPdf as jest.Mock).mockReturnValue(
+                Buffer.from("%PDF-fake"),
+            );
             mockRequest = {
                 body: {
                     projectNumber: "P1",
@@ -122,8 +185,18 @@ describe("Completion Controller", () => {
                     totalCycles: 0,
                 },
             };
-            await createPrepLabel(mockRequest as Request, mockResponse as Response);
-            expect(buildPrepLabelPdf).toHaveBeenCalledWith("P1", "10", "Jan Novak", 1, null, null);
+            await createPrepLabel(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
+            expect(buildPrepLabelPdf).toHaveBeenCalledWith(
+                "P1",
+                "10",
+                "Jan Novak",
+                1,
+                null,
+                null,
+            );
         });
 
         it("should return 500 with the underlying error message on failure", async () => {
@@ -131,17 +204,51 @@ describe("Completion Controller", () => {
                 throw new Error("PDF build failed");
             });
             mockRequest = {
-                body: { projectNumber: "P1", position: "10", employeeName: "Jan Novak" },
+                body: {
+                    projectNumber: "P1",
+                    position: "10",
+                    employeeName: "Jan Novak",
+                },
             };
 
-            await createPrepLabel(mockRequest as Request, mockResponse as Response);
+            await createPrepLabel(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(mockStatus).toHaveBeenCalledWith(500);
-            expect(mockJson).toHaveBeenCalledWith({ error: "PDF build failed" });
+            expect(mockJson).toHaveBeenCalledWith({
+                error: "PDF build failed",
+            });
         });
     });
 
     describe("createOrderCompletion", () => {
+        it("answers 409 and closes nothing in TOORS when the cycle was already completed", async () => {
+            (recordOrderCompletion as jest.Mock).mockRejectedValueOnce(
+                new DuplicateCompletionError("done"),
+            );
+            mockRequest = {
+                body: {
+                    orderId: "order1",
+                    workstation: "Hardware",
+                    cycleIndex: 1,
+                    totalCycles: 1,
+                    productOrder: "PO1",
+                    employeeName: "Jan",
+                    status: "complete",
+                },
+            };
+
+            await createOrderCompletion(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
+
+            expect(mockStatus).toHaveBeenCalledWith(409);
+            expect(closeOrderInToors).not.toHaveBeenCalled();
+        });
+
         it("closes exactly 1 unit in TOORS for a non-Motor workstation, even when the body's quantity is the order's full quantity", async () => {
             mockRequest = {
                 body: {
@@ -156,7 +263,10 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCompletion(mockRequest as Request, mockResponse as Response);
+            await createOrderCompletion(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(closeOrderInToors).toHaveBeenCalledWith("PO1", 1);
         });
@@ -177,7 +287,10 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCompletion(mockRequest as Request, mockResponse as Response);
+            await createOrderCompletion(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(closeOrderInToors).toHaveBeenCalledWith("PO1", 20);
         });
@@ -185,7 +298,10 @@ describe("Completion Controller", () => {
         it("closes only THIS cycle's batch for Motor, re-derived from the recorded order snapshot — not the body's total quantity (the reported bug)", async () => {
             // Order snapshot: quantity=9 total, maxCycle=5 → cycle 2/2 = the
             // remaining 4, regardless of what quantity the mobile app sent.
-            (getOrderCycleSnapshot as jest.Mock).mockResolvedValue({ quantity: 9, maxCycle: 5 });
+            (getOrderCycleSnapshot as jest.Mock).mockResolvedValue({
+                quantity: 9,
+                maxCycle: 5,
+            });
             mockRequest = {
                 body: {
                     orderId: "order1",
@@ -199,7 +315,10 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCompletion(mockRequest as Request, mockResponse as Response);
+            await createOrderCompletion(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(getOrderCycleSnapshot).toHaveBeenCalledWith("order1", 2);
             expect(closeOrderInToors).toHaveBeenCalledWith("PO1", 4);
@@ -217,7 +336,10 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCompletion(mockRequest as Request, mockResponse as Response);
+            await createOrderCompletion(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(recordOrderCompletion).toHaveBeenCalledTimes(1);
             expect(closeOrderInToors).not.toHaveBeenCalled();
@@ -236,7 +358,10 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCompletion(mockRequest as Request, mockResponse as Response);
+            await createOrderCompletion(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(io.emit).toHaveBeenCalledWith("order-completed", {
                 orderId: "order1",
@@ -255,7 +380,10 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCompletion(mockRequest as Request, mockResponse as Response);
+            await createOrderCompletion(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(io.emit).toHaveBeenCalledWith("order-completed", {
                 orderId: "order1",
@@ -266,11 +394,16 @@ describe("Completion Controller", () => {
 
     describe("getCompletionQueueHandler", () => {
         it("returns the queue for the given workplace", async () => {
-            const queue = [{ order: { _id: "order1" }, cycleIndex: 1, totalCycles: 1 }];
+            const queue = [
+                { order: { _id: "order1" }, cycleIndex: 1, totalCycles: 1 },
+            ];
             (getCompletionQueue as jest.Mock).mockResolvedValue(queue);
             mockRequest = { query: { workplace: "Motor" } };
 
-            await getCompletionQueueHandler(mockRequest as Request, mockResponse as Response);
+            await getCompletionQueueHandler(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(getCompletionQueue).toHaveBeenCalledWith("Motor");
             expect(mockJson).toHaveBeenCalledWith(queue);
@@ -280,16 +413,24 @@ describe("Completion Controller", () => {
             (getCompletionQueue as jest.Mock).mockResolvedValue([]);
             mockRequest = { query: {} };
 
-            await getCompletionQueueHandler(mockRequest as Request, mockResponse as Response);
+            await getCompletionQueueHandler(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(getCompletionQueue).toHaveBeenCalledWith(undefined);
         });
 
         it("returns 500 on a service error", async () => {
-            (getCompletionQueue as jest.Mock).mockRejectedValue(new Error("DB error"));
+            (getCompletionQueue as jest.Mock).mockRejectedValue(
+                new Error("DB error"),
+            );
             mockRequest = { query: {} };
 
-            await getCompletionQueueHandler(mockRequest as Request, mockResponse as Response);
+            await getCompletionQueueHandler(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(mockStatus).toHaveBeenCalledWith(500);
         });
@@ -298,10 +439,18 @@ describe("Completion Controller", () => {
     describe("createOrderCheck", () => {
         it("should return 400 if required fields (including workstation/cycleIndex) are missing", async () => {
             mockRequest = {
-                body: { projectNumber: "P1", position: "10", employeeName: "Jan Novak", status: "ok" },
+                body: {
+                    projectNumber: "P1",
+                    position: "10",
+                    employeeName: "Jan Novak",
+                    status: "ok",
+                },
             };
 
-            await createOrderCheck(mockRequest as Request, mockResponse as Response);
+            await createOrderCheck(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(mockStatus).toHaveBeenCalledWith(400);
             expect(mockJson).toHaveBeenCalledWith({
@@ -323,7 +472,10 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCheck(mockRequest as Request, mockResponse as Response);
+            await createOrderCheck(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(mockStatus).toHaveBeenCalledWith(400);
             expect(mockJson).toHaveBeenCalledWith({
@@ -345,7 +497,10 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCheck(mockRequest as Request, mockResponse as Response);
+            await createOrderCheck(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(recordOrderCheck).toHaveBeenCalledTimes(1);
             expect(recordOrderCheck).toHaveBeenCalledWith({
@@ -375,7 +530,10 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCheck(mockRequest as Request, mockResponse as Response);
+            await createOrderCheck(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(recordOrderCheck).toHaveBeenCalledTimes(1);
             expect(recordOrderCheck).toHaveBeenCalledWith({
@@ -391,7 +549,9 @@ describe("Completion Controller", () => {
         });
 
         it("should return 500 on a service error", async () => {
-            (recordOrderCheck as jest.Mock).mockRejectedValue(new Error("DB Error"));
+            (recordOrderCheck as jest.Mock).mockRejectedValue(
+                new Error("DB Error"),
+            );
             mockRequest = {
                 body: {
                     projectNumber: "P1",
@@ -403,10 +563,15 @@ describe("Completion Controller", () => {
                 },
             };
 
-            await createOrderCheck(mockRequest as Request, mockResponse as Response);
+            await createOrderCheck(
+                mockRequest as Request,
+                mockResponse as Response,
+            );
 
             expect(mockStatus).toHaveBeenCalledWith(500);
-            expect(mockJson).toHaveBeenCalledWith({ error: "Internal server error" });
+            expect(mockJson).toHaveBeenCalledWith({
+                error: "Internal server error",
+            });
         });
     });
 });

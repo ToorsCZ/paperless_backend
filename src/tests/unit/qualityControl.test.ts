@@ -18,14 +18,19 @@ import {
 // Tiny in-memory stand-in for the two tables involved — enough of knex's
 // chain for what qualityControlService actually calls.
 function fakeDb() {
-    const tables: Record<string, any[]> = { quality_engineers: [], order_qc_checks: [] };
+    const tables: Record<string, any[]> = {
+        quality_engineers: [],
+        order_qc_checks: [],
+    };
     let nextId = 1;
     const db = jest.fn((table: string) => {
         const rows = tables[table]!;
         let filtered = rows;
         const chain: any = {
             where(cond: Record<string, unknown>) {
-                filtered = filtered.filter((r) => Object.entries(cond).every(([k, v]) => r[k] === v));
+                filtered = filtered.filter((r) =>
+                    Object.entries(cond).every(([k, v]) => r[k] === v),
+                );
                 return chain;
             },
             select: () => chain,
@@ -40,7 +45,8 @@ function fakeDb() {
                 filtered.forEach((r) => Object.assign(r, patch));
                 return chain;
             },
-            returning: () => Promise.resolve(filtered.map(({ pin_hash, ...rest }) => rest)),
+            returning: () =>
+                Promise.resolve(filtered.map(({ pin_hash, ...rest }) => rest)),
             then: (resolve: any) => resolve(filtered),
         };
         return chain;
@@ -66,15 +72,21 @@ describe("qualityControlService", () => {
     });
 
     it("rejects a PIN that isn't 4-8 digits", async () => {
-        await expect(createQualityEngineer("A", "12")).rejects.toThrow("4-8 digits");
-        await expect(createQualityEngineer("A", "abcd")).rejects.toThrow("4-8 digits");
+        await expect(createQualityEngineer("A", "12")).rejects.toThrow(
+            "4-8 digits",
+        );
+        await expect(createQualityEngineer("A", "abcd")).rejects.toThrow(
+            "4-8 digits",
+        );
     });
 
     it("refuses a PIN another engineer already has — even a hidden one", async () => {
         const eva = await createQualityEngineer("Eva", "4821");
         await setQualityEngineerActive(eva.id, false);
 
-        await expect(createQualityEngineer("Petr", "4821")).rejects.toThrow("already used");
+        await expect(createQualityEngineer("Petr", "4821")).rejects.toThrow(
+            "already used",
+        );
     });
 
     it("a hidden engineer's PIN stops working, and works again once restored", async () => {
@@ -128,13 +140,18 @@ describe("QC sign-off endpoints", () => {
     });
 
     it("verify returns the engineer for the right PIN (sent as a header)", async () => {
-        const res = await request(buildApp()).post("/qc-check/verify").set("X-QC-Pin", "4821");
+        const res = await request(buildApp())
+            .post("/qc-check/verify")
+            .set("X-QC-Pin", "4821");
         expect(res.status).toBe(200);
         expect(res.body.name).toBe("Eva");
     });
 
     it("records the sign-off under the PIN owner's name", async () => {
-        const res = await request(buildApp()).post("/order-qc-check").set("X-QC-Pin", "4821").send(body);
+        const res = await request(buildApp())
+            .post("/order-qc-check")
+            .set("X-QC-Pin", "4821")
+            .send(body);
 
         expect(res.status).toBe(201);
         expect(tables.order_qc_checks![0]).toMatchObject({
@@ -146,7 +163,10 @@ describe("QC sign-off endpoints", () => {
     });
 
     it("rejects a wrong PIN without recording anything", async () => {
-        const res = await request(buildApp()).post("/order-qc-check").set("X-QC-Pin", "0000").send(body);
+        const res = await request(buildApp())
+            .post("/order-qc-check")
+            .set("X-QC-Pin", "0000")
+            .send(body);
 
         expect(res.status).toBe(401);
         expect(tables.order_qc_checks).toHaveLength(0);
@@ -157,7 +177,9 @@ describe("QC sign-off endpoints", () => {
         for (let i = 0; i < 5; i++) {
             await request(app).post("/qc-check/verify").set("X-QC-Pin", "0000");
         }
-        const res = await request(app).post("/qc-check/verify").set("X-QC-Pin", "4821");
+        const res = await request(app)
+            .post("/qc-check/verify")
+            .set("X-QC-Pin", "4821");
         expect(res.status).toBe(429);
     });
 });

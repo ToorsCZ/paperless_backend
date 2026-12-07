@@ -23,16 +23,20 @@ import {
 import { getDb, getMasterplanDb } from "../../config/database";
 import fs from "fs";
 
-function thenable<T>(value: T) {
-    return { then: (resolve: (v: T) => void) => resolve(value) };
-}
-
 /** A chainable mock that resolves `terminalValue` if awaited directly, and
  * also exposes every method used on it so callers can keep chaining before
  * eventually calling a "real" terminal like .del()/.first()/.merge(). */
 function makeChain(terminalValue: unknown = undefined) {
     const chain: any = { then: (resolve: any) => resolve(terminalValue) };
-    for (const method of ["insert", "onConflict", "where", "distinct", "whereNotNull", "whereNotIn", "orderBy"]) {
+    for (const method of [
+        "insert",
+        "onConflict",
+        "where",
+        "distinct",
+        "whereNotNull",
+        "whereNotIn",
+        "orderBy",
+    ]) {
         chain[method] = jest.fn(() => chain);
     }
     return chain;
@@ -60,8 +64,14 @@ const samplePlan = {
 describe("ptlPlanService — retention pruning", () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        (fs.readdirSync as jest.Mock).mockReturnValue([OLDEST_FILE, MIDDLE_FILE, LATEST_FILE]);
-        (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify(samplePlan));
+        (fs.readdirSync as jest.Mock).mockReturnValue([
+            OLDEST_FILE,
+            MIDDLE_FILE,
+            LATEST_FILE,
+        ]);
+        (fs.readFileSync as jest.Mock).mockReturnValue(
+            JSON.stringify(samplePlan),
+        );
     });
 
     it("keeps only the PTL_PLAN_RETAIN_FILES most recent plan files after ingest", async () => {
@@ -107,8 +117,12 @@ describe("ptlPlanService — retention pruning", () => {
         // The final whereNotNull() call in pruneOldPlanFiles is the one that
         // drives the delete — assert it was told to keep exactly the 2 most
         // recent files (newest first) and drop the oldest.
-        const deleteCall = prepQueueChain.whereNotNull.mock.results.at(-1)!.value;
-        expect(deleteCall.whereNotIn).toHaveBeenCalledWith("source_file", [LATEST_FILE, MIDDLE_FILE]);
+        const deleteCall =
+            prepQueueChain.whereNotNull.mock.results.at(-1)!.value;
+        expect(deleteCall.whereNotIn).toHaveBeenCalledWith("source_file", [
+            LATEST_FILE,
+            MIDDLE_FILE,
+        ]);
     });
 
     it("does not delete anything when nothing has been ingested yet (no source files on record)", async () => {
@@ -145,17 +159,23 @@ describe("ptlPlanService — retention pruning", () => {
     });
 
     it("force re-ingests every currently-retained plan file, not just the latest", async () => {
-        (fs.readFileSync as jest.Mock).mockImplementation((filePath: string) => {
-            const tag =
-                filePath.includes(OLDEST_FILE) ? "OLDEST"
-                : filePath.includes(MIDDLE_FILE) ? "MIDDLE"
-                : filePath.includes(LATEST_FILE) ? "LATEST"
-                : null;
-            if (!tag) throw new Error(`Unexpected file read: ${filePath}`);
-            return JSON.stringify({
-                productionPlan: [{ ...samplePlan.productionPlan[0], position: tag }],
-            });
-        });
+        (fs.readFileSync as jest.Mock).mockImplementation(
+            (filePath: string) => {
+                const tag = filePath.includes(OLDEST_FILE)
+                    ? "OLDEST"
+                    : filePath.includes(MIDDLE_FILE)
+                      ? "MIDDLE"
+                      : filePath.includes(LATEST_FILE)
+                        ? "LATEST"
+                        : null;
+                if (!tag) throw new Error(`Unexpected file read: ${filePath}`);
+                return JSON.stringify({
+                    productionPlan: [
+                        { ...samplePlan.productionPlan[0], position: tag },
+                    ],
+                });
+            },
+        );
 
         const ingestStateChain = makeChain(undefined);
         ingestStateChain.where = jest.fn(() => ({
@@ -174,7 +194,9 @@ describe("ptlPlanService — retention pruning", () => {
         prepQueueChain.distinct = jest.fn(() => prepQueueChain);
         prepQueueChain.whereNotNull = jest.fn(() => ({
             then: (resolve: any) => resolve([]),
-            whereNotIn: jest.fn(() => ({ del: jest.fn().mockResolvedValue(0) })),
+            whereNotIn: jest.fn(() => ({
+                del: jest.fn().mockResolvedValue(0),
+            })),
         }));
 
         const db = Object.assign(
@@ -199,9 +221,24 @@ describe("ptlPlanService — retention pruning", () => {
 
 describe("getPrepQueue — Masterplan lock annotation", () => {
     const queueRows = [
-        { project_number: "603529", position: "050", workplace: "Hardware", quantity: 1 },
-        { project_number: "603684", position: "010", workplace: "Hardware", quantity: 2 },
-        { project_number: "604427", position: "020", workplace: "Motor",    quantity: 3 },
+        {
+            project_number: "603529",
+            position: "050",
+            workplace: "Hardware",
+            quantity: 1,
+        },
+        {
+            project_number: "603684",
+            position: "010",
+            workplace: "Hardware",
+            quantity: 2,
+        },
+        {
+            project_number: "604427",
+            position: "020",
+            workplace: "Motor",
+            quantity: 3,
+        },
     ];
 
     function makeMainDbMock(rows: any[]) {
@@ -209,7 +246,13 @@ describe("getPrepQueue — Masterplan lock annotation", () => {
         const chain: any = {
             then: (resolve: any) => resolve(rows),
         };
-        for (const m of ["whereNotExists", "orderBy", "andWhere", "select", "where"]) {
+        for (const m of [
+            "whereNotExists",
+            "orderBy",
+            "andWhere",
+            "select",
+            "where",
+        ]) {
             chain[m] = jest.fn(() => chain);
         }
         return Object.assign(
@@ -218,7 +261,14 @@ describe("getPrepQueue — Masterplan lock annotation", () => {
         );
     }
 
-    function makeMasterplanDbMock(lockedRows: { zak: string; poz: string; tisk_zamcen?: any; den_zpracovani?: any }[]) {
+    function makeMasterplanDbMock(
+        lockedRows: {
+            zak: string;
+            poz: string;
+            tisk_zamcen?: any;
+            den_zpracovani?: any;
+        }[],
+    ) {
         const chain: any = {
             then: (resolve: any) => resolve(lockedRows),
         };
@@ -233,15 +283,23 @@ describe("getPrepQueue — Masterplan lock annotation", () => {
     it("annotates locked rows with locked=true when Masterplan reports tisk_zamcen=1", async () => {
         (getDb as jest.Mock).mockResolvedValue(makeMainDbMock(queueRows));
         (getMasterplanDb as jest.Mock).mockResolvedValue(
-            makeMasterplanDbMock([{ zak: "603529", poz: "050", tisk_zamcen: 1 }]),
+            makeMasterplanDbMock([
+                { zak: "603529", poz: "050", tisk_zamcen: 1 },
+            ]),
         );
 
         const result = await getPrepQueue();
 
         expect(result).toHaveLength(3);
-        expect(result.find((r: any) => r.project_number === "603529")?.locked).toBe(true);
-        expect(result.find((r: any) => r.project_number === "603684")?.locked).toBe(false);
-        expect(result.find((r: any) => r.project_number === "604427")?.locked).toBe(false);
+        expect(
+            result.find((r: any) => r.project_number === "603529")?.locked,
+        ).toBe(true);
+        expect(
+            result.find((r: any) => r.project_number === "603684")?.locked,
+        ).toBe(false);
+        expect(
+            result.find((r: any) => r.project_number === "604427")?.locked,
+        ).toBe(false);
     });
 
     it("treats tisk_zamcen 1 (automatic) and 2 (by a user) both as locked", async () => {
@@ -277,7 +335,9 @@ describe("getPrepQueue — Masterplan lock annotation", () => {
 
     it("marks all rows unlocked when Masterplan returns no locked rows", async () => {
         (getDb as jest.Mock).mockResolvedValue(makeMainDbMock(queueRows));
-        (getMasterplanDb as jest.Mock).mockResolvedValue(makeMasterplanDbMock([]));
+        (getMasterplanDb as jest.Mock).mockResolvedValue(
+            makeMasterplanDbMock([]),
+        );
 
         const result = await getPrepQueue();
 
@@ -286,7 +346,9 @@ describe("getPrepQueue — Masterplan lock annotation", () => {
 
     it("fails open (locked=false) when the Masterplan DB is unreachable", async () => {
         (getDb as jest.Mock).mockResolvedValue(makeMainDbMock(queueRows));
-        (getMasterplanDb as jest.Mock).mockRejectedValue(new Error("connection refused"));
+        (getMasterplanDb as jest.Mock).mockRejectedValue(
+            new Error("connection refused"),
+        );
 
         const result = await getPrepQueue();
 
@@ -321,10 +383,18 @@ describe("getNonPtlItemsForOrder", () => {
     /** db("ptl_prep_queue").where(...).select(...).first() -> queueRow
      *  db("order_prep_item_log").select(...).where(...) -> checkedRows
      *  db("prep_baan_codes").select(...) -> baanCodes (empty = no filter) */
-    function makeDb(queueRow: any, checkedRows: { item_id: string }[], baanCodes: string[] = []) {
+    function makeDb(
+        queueRow: any,
+        checkedRows: { item_id: string }[],
+        baanCodes: string[] = [],
+    ) {
         return jest.fn((table: string) => {
             if (table === "prep_baan_codes") {
-                return { select: jest.fn().mockResolvedValue(baanCodes.map((code) => ({ code }))) };
+                return {
+                    select: jest
+                        .fn()
+                        .mockResolvedValue(baanCodes.map((code) => ({ code }))),
+                };
             }
             if (table === "ptl_prep_queue") {
                 const chain: any = {};
@@ -334,7 +404,9 @@ describe("getNonPtlItemsForOrder", () => {
                 return chain;
             }
             if (table === "order_prep_item_log") {
-                const chain: any = { then: (resolve: any) => resolve(checkedRows) };
+                const chain: any = {
+                    then: (resolve: any) => resolve(checkedRows),
+                };
                 chain.select = jest.fn(() => chain);
                 chain.where = jest.fn(() => chain);
                 return chain;
@@ -352,7 +424,9 @@ describe("getNonPtlItemsForOrder", () => {
     });
 
     it("returns an empty, already-prepared checklist when non_ptl_items is null", async () => {
-        (getDb as jest.Mock).mockResolvedValue(makeDb({ non_ptl_items: null }, []));
+        (getDb as jest.Mock).mockResolvedValue(
+            makeDb({ non_ptl_items: null }, []),
+        );
 
         const result = await getNonPtlItemsForOrder("PN1", "01");
 
@@ -375,22 +449,26 @@ describe("getNonPtlItemsForOrder", () => {
 
     it("marks only the items with a matching order_prep_item_log row as checked", async () => {
         (getDb as jest.Mock).mockResolvedValue(
-            makeDb({ non_ptl_items: JSON.stringify(ITEMS) }, [{ item_id: "X1" }]),
+            makeDb({ non_ptl_items: JSON.stringify(ITEMS) }, [
+                { item_id: "X1" },
+            ]),
         );
 
         const result = await getNonPtlItemsForOrder("PN1", "01");
 
         expect(result.allPrepared).toBe(false);
         expect(result.items.find((i) => i.itemID === "X1")?.checked).toBe(true);
-        expect(result.items.find((i) => i.itemID === "X2")?.checked).toBe(false);
+        expect(result.items.find((i) => i.itemID === "X2")?.checked).toBe(
+            false,
+        );
     });
 
     it("reports allPrepared=true once every item is checked", async () => {
         (getDb as jest.Mock).mockResolvedValue(
-            makeDb(
-                { non_ptl_items: JSON.stringify(ITEMS) },
-                [{ item_id: "X1" }, { item_id: "X2" }],
-            ),
+            makeDb({ non_ptl_items: JSON.stringify(ITEMS) }, [
+                { item_id: "X1" },
+                { item_id: "X2" },
+            ]),
         );
 
         const result = await getNonPtlItemsForOrder("PN1", "01");
@@ -400,7 +478,9 @@ describe("getNonPtlItemsForOrder", () => {
     });
 
     it("fails safe to an empty, already-prepared checklist on malformed JSON", async () => {
-        (getDb as jest.Mock).mockResolvedValue(makeDb({ non_ptl_items: "{not json" }, []));
+        (getDb as jest.Mock).mockResolvedValue(
+            makeDb({ non_ptl_items: "{not json" }, []),
+        );
 
         const result = await getNonPtlItemsForOrder("PN1", "01");
 
@@ -420,7 +500,9 @@ describe("getNonPtlItemsForOrder", () => {
 
         it("matches regardless of case/whitespace in the order file", async () => {
             const items = [{ ...ITEMS[0], itemID: " x1 " }];
-            (getDb as jest.Mock).mockResolvedValue(makeDb({ non_ptl_items: JSON.stringify(items) }, [], ["X1"]));
+            (getDb as jest.Mock).mockResolvedValue(
+                makeDb({ non_ptl_items: JSON.stringify(items) }, [], ["X1"]),
+            );
 
             const result = await getNonPtlItemsForOrder("PN1", "01");
 
@@ -429,7 +511,11 @@ describe("getNonPtlItemsForOrder", () => {
 
         it("an order with none of its items on the list needs no prep (print not blocked)", async () => {
             (getDb as jest.Mock).mockResolvedValue(
-                makeDb({ non_ptl_items: JSON.stringify(ITEMS) }, [], ["T09-040-70-0054"]),
+                makeDb(
+                    { non_ptl_items: JSON.stringify(ITEMS) },
+                    [],
+                    ["T09-040-70-0054"],
+                ),
             );
 
             const result = await getNonPtlItemsForOrder("PN1", "01");
@@ -442,11 +528,16 @@ describe("getNonPtlItemsForOrder", () => {
 describe("addPrepBaanCodes", () => {
     it("accepts a pasted block, normalizes and de-duplicates, and skips codes already listed", async () => {
         const ignore = jest.fn().mockResolvedValue([{ id: 1 }, { id: 2 }]);
-        const onConflict = jest.fn(() => ({ ignore: () => ({ returning: ignore }) }));
+        const onConflict = jest.fn(() => ({
+            ignore: () => ({ returning: ignore }),
+        }));
         const insert = jest.fn(() => ({ onConflict }));
         (getDb as jest.Mock).mockResolvedValue(jest.fn(() => ({ insert })));
 
-        const added = await addPrepBaanCodes(" t09-040-70-0054\r\nT09-040-70-0056, t09-040-70-0054 ;", "šrouby");
+        const added = await addPrepBaanCodes(
+            " t09-040-70-0054\r\nT09-040-70-0056, t09-040-70-0054 ;",
+            "šrouby",
+        );
 
         expect(insert).toHaveBeenCalledWith([
             { code: "T09-040-70-0054", description: "šrouby" },
@@ -483,7 +574,11 @@ describe("recordPrepItemChecked", () => {
             item_desc: "Bracket",
             employee_name: "Jan Novak",
         });
-        expect(onConflict).toHaveBeenCalledWith(["project_number", "position", "item_id"]);
+        expect(onConflict).toHaveBeenCalledWith([
+            "project_number",
+            "position",
+            "item_id",
+        ]);
         expect(ignore).toHaveBeenCalled();
     });
 });
@@ -502,7 +597,11 @@ describe("recordPrepItemUnchecked", () => {
 
         await recordPrepItemUnchecked("PN1", "01", "X1");
 
-        expect(where).toHaveBeenCalledWith({ project_number: "PN1", position: "01", item_id: "X1" });
+        expect(where).toHaveBeenCalledWith({
+            project_number: "PN1",
+            position: "01",
+            item_id: "X1",
+        });
         expect(del).toHaveBeenCalled();
     });
 
@@ -512,16 +611,26 @@ describe("recordPrepItemUnchecked", () => {
         const db = jest.fn(() => ({ where }));
         (getDb as jest.Mock).mockResolvedValue(db);
 
-        await expect(recordPrepItemUnchecked("PN1", "01", "X1")).resolves.not.toThrow();
+        await expect(
+            recordPrepItemUnchecked("PN1", "01", "X1"),
+        ).resolves.not.toThrow();
     });
 });
 
 describe("hardwareTypesFor — Indy/Guardy filtering by rail type", () => {
-    const { hardwareTypesFor } = jest.requireActual("../../services/ptlPlanService");
+    const { hardwareTypesFor } = jest.requireActual(
+        "../../services/ptlPlanService",
+    );
 
     it("a GSL (hybrid) rail counts as both Indy and Guardy, whatever the plan says", () => {
-        expect(hardwareTypesFor("Guardy", "GSL").sort()).toEqual(["Guardy", "Indy"]);
-        expect(hardwareTypesFor("Indy", "GSL").sort()).toEqual(["Guardy", "Indy"]);
+        expect(hardwareTypesFor("Guardy", "GSL").sort()).toEqual([
+            "Guardy",
+            "Indy",
+        ]);
+        expect(hardwareTypesFor("Indy", "GSL").sort()).toEqual([
+            "Guardy",
+            "Indy",
+        ]);
     });
 
     it("other rails keep the order file's type", () => {

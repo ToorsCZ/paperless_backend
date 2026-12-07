@@ -1,5 +1,8 @@
 import path from "path";
-import { editedPdfDirForType, DOCUMENT_TYPES } from "../../config/documentTypes";
+import {
+    editedPdfDirForType,
+    DOCUMENT_TYPES,
+} from "../../config/documentTypes";
 
 describe("editedPdfDirForType", () => {
     const hw = path.join("F:", "PDF_output", "Production_BOM", "Hardware");
@@ -7,9 +10,15 @@ describe("editedPdfDirForType", () => {
 
     it("puts each PBOM type into its own Production_BOM folder", () => {
         expect(editedPdfDirForType(hw, DOCUMENT_TYPES.PBOM_HARDWARE)).toBe(hw);
-        expect(editedPdfDirForType(hw, DOCUMENT_TYPES.PBOM_MOTOR)).toBe(sibling("Motor"));
-        expect(editedPdfDirForType(hw, DOCUMENT_TYPES.PBOM_FIXED_TOP_PANEL)).toBe(sibling("Fixed_top_panel"));
-        expect(editedPdfDirForType(hw, DOCUMENT_TYPES.PBOM_PREASSEMBLED_SHAFT)).toBe(sibling("Preassembled_shaft"));
+        expect(editedPdfDirForType(hw, DOCUMENT_TYPES.PBOM_MOTOR)).toBe(
+            sibling("Motor"),
+        );
+        expect(
+            editedPdfDirForType(hw, DOCUMENT_TYPES.PBOM_FIXED_TOP_PANEL),
+        ).toBe(sibling("Fixed_top_panel"));
+        expect(
+            editedPdfDirForType(hw, DOCUMENT_TYPES.PBOM_PREASSEMBLED_SHAFT),
+        ).toBe(sibling("Preassembled_shaft"));
     });
 
     it("keeps non-PBOM and unknown types in the configured folder", () => {

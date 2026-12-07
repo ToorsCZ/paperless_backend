@@ -21,7 +21,8 @@ jest.mock("fs", () => {
     };
 });
 
-import { runArchivalSweep, toFontSafeText } from "../../services/archivalService";
+import { runArchivalSweep } from "../../services/archivalService";
+import { toFontSafeText } from "../../utils/code39Barcode";
 import { getDb } from "../../config/database";
 import axios from "axios";
 import fs from "fs";
@@ -51,7 +52,8 @@ function makeArchiveLogQuery(rows: any[]) {
 function makeWorkstationLogQuery(workplaces: string[]) {
     return {
         distinct: () => ({
-            where: () => thenable(workplaces.map((w) => ({ workstation_name: w }))),
+            where: () =>
+                thenable(workplaces.map((w) => ({ workstation_name: w }))),
         }),
     };
 }
@@ -67,7 +69,10 @@ function chainableEmpty(rows: any[] = []) {
     chain.whereIn = () => chain;
     chain.orderBy = () => chain;
     chain.whereNotNull = () => chain;
-    chain.select = () => ({ ...thenable(rows), first: () => thenable(undefined) });
+    chain.select = () => ({
+        ...thenable(rows),
+        first: () => thenable(undefined),
+    });
     return chain;
 }
 
@@ -172,14 +177,18 @@ describe("archivalService", () => {
 
         (axios.get as jest.Mock).mockResolvedValue({
             status: 200,
-            headers: { "content-disposition": 'attachment; filename="doc.pdf"' },
+            headers: {
+                "content-disposition": 'attachment; filename="doc.pdf"',
+            },
             data: Buffer.from("%PDF-fake"),
         });
         (convertToPdfA as jest.Mock).mockResolvedValue(undefined);
 
         await runArchivalSweep();
 
-        const outputPaths = (convertToPdfA as jest.Mock).mock.calls.map((call) => call[1]);
+        const outputPaths = (convertToPdfA as jest.Mock).mock.calls.map(
+            (call) => call[1],
+        );
         expect(outputPaths).toEqual(
             expect.arrayContaining([
                 expect.stringContaining(`SVM_604473_010.pdf`),
@@ -220,10 +229,14 @@ describe("archivalService", () => {
                         where: () => ({ update: updateFn }),
                     };
                 }
-                if (table === "workstation_log") return makeWorkstationLogQuery(["Hardware"]);
-                if (table === "order_completion_log") return chainableEmpty(completionRows);
-                if (table === "order_preparation_log") return chainableEmpty(prepRows);
-                if (table === "order_cycle_checks") return chainableEmpty(checkRows);
+                if (table === "workstation_log")
+                    return makeWorkstationLogQuery(["Hardware"]);
+                if (table === "order_completion_log")
+                    return chainableEmpty(completionRows);
+                if (table === "order_preparation_log")
+                    return chainableEmpty(prepRows);
+                if (table === "order_cycle_checks")
+                    return chainableEmpty(checkRows);
                 return chainableEmpty();
             }),
             { fn: { now: () => "NOW()" } },
@@ -240,7 +253,9 @@ describe("archivalService", () => {
 
         (axios.get as jest.Mock).mockResolvedValue({
             status: 200,
-            headers: { "content-disposition": 'attachment; filename="doc.pdf"' },
+            headers: {
+                "content-disposition": 'attachment; filename="doc.pdf"',
+            },
             data: Buffer.from(basePdfBytes),
         });
         (convertToPdfA as jest.Mock).mockResolvedValue(undefined);
@@ -363,7 +378,12 @@ describe("toFontSafeText", () => {
         // Š, á, é, í are WinAnsi; ř, č, ě aren't.
         const safe = toFontSafeText("Šťastná Dvořáková Černý", supported);
 
-        expect(safe).toBe("Šťastná Dvořáková Černý".replace("ť", "t").replace("ř", "r").replace("Č", "C"));
+        expect(safe).toBe(
+            "Šťastná Dvořáková Černý"
+                .replace("ť", "t")
+                .replace("ř", "r")
+                .replace("Č", "C"),
+        );
         // Must not throw once drawn.
         expect(() => font.encodeText(safe)).not.toThrow();
     });

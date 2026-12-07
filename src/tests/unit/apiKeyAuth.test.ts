@@ -68,13 +68,17 @@ describe("apiKeyAuth middleware", () => {
     it("allows requests with a correct ?apiKey= query param (no header)", async () => {
         // Fallback for the PDF WebView/iframe, which can't set custom headers.
         process.env.API_KEY = "secret";
-        const response = await request(buildApp()).get("/protected?apiKey=secret");
+        const response = await request(buildApp()).get(
+            "/protected?apiKey=secret",
+        );
         expect(response.status).toBe(200);
     });
 
     it("rejects requests with an incorrect ?apiKey= query param", async () => {
         process.env.API_KEY = "secret";
-        const response = await request(buildApp()).get("/protected?apiKey=wrong-key");
+        const response = await request(buildApp()).get(
+            "/protected?apiKey=wrong-key",
+        );
         expect(response.status).toBe(401);
     });
 });
@@ -84,7 +88,9 @@ describe("adminPinAuth middleware", () => {
 
     function buildPinApp() {
         const app = express();
-        app.get("/employees/admin", adminPinAuth, (req, res) => res.json({ status: "ok" }));
+        app.get("/employees/admin", adminPinAuth, (req, res) =>
+            res.json({ status: "ok" }),
+        );
         return app;
     }
 

@@ -30,8 +30,7 @@ import path from "path";
 import * as XLSX from "xlsx";
 import type { OrderUpdate } from "./workstationService";
 
-const PICKBYLIGHT_BASE =
-    process.env.PICKBYLIGHT_BASE_PATH || "D:\\PickByLight";
+const PICKBYLIGHT_BASE = process.env.PICKBYLIGHT_BASE_PATH || "D:\\PickByLight";
 
 const PTL_PARTS_XLSX =
     process.env.PTL_PARTS_XLSX_PATH ||
@@ -90,7 +89,9 @@ export function readOrderFile(filePath: string): OrderFile | null {
         const raw = fs.readFileSync(filePath, "utf-8").replace(/^﻿/, "");
         return JSON.parse(raw) as OrderFile;
     } catch (err: any) {
-        console.error(`[MOTOR] Could not read order file ${filePath}: ${err.message}`);
+        console.error(
+            `[MOTOR] Could not read order file ${filePath}: ${err.message}`,
+        );
         return null;
     }
 }
@@ -118,7 +119,9 @@ export function loadPtlPartIds(): Set<string> {
         const workbook = XLSX.readFile(PTL_PARTS_XLSX, { sheetStubs: false });
         const sheet = workbook.Sheets[workbook.SheetNames[0]!];
         if (!sheet) {
-            console.warn(`[MOTOR] parts.xlsx has no sheets — treating all Motor orders as special`);
+            console.warn(
+                `[MOTOR] parts.xlsx has no sheets — treating all Motor orders as special`,
+            );
             return ids;
         }
         const rows: any[][] = XLSX.utils.sheet_to_json(sheet, {
@@ -131,7 +134,9 @@ export function loadPtlPartIds(): Set<string> {
                 ids.add(String(cell).trim());
             }
         }
-        console.log(`[MOTOR] Loaded ${ids.size} PTL part IDs from ${PTL_PARTS_XLSX}`);
+        console.log(
+            `[MOTOR] Loaded ${ids.size} PTL part IDs from ${PTL_PARTS_XLSX}`,
+        );
     } catch (err: any) {
         console.error(`[MOTOR] Failed to read parts.xlsx: ${err.message}`);
     }
@@ -188,7 +193,9 @@ export function isNonPtlOrder(orderFile: OrderFile): boolean {
         // (fail-safe: better to complete orders than to block them forever)
         return true;
     }
-    return !orderFile.items.some((item) => isKnownPtlPart(partIds, item.itemID));
+    return !orderFile.items.some((item) =>
+        isKnownPtlPart(partIds, item.itemID),
+    );
 }
 
 /**

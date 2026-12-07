@@ -95,10 +95,16 @@ function parsePlanDate(raw: string): string | null {
 function listPlanFilesByRecency(): { filename: string; fullPath: string }[] {
     const entries = fs.readdirSync(PTL_PLAN_FOLDER_PATH);
     return entries
-        .map((filename) => ({ filename, ts: parsePlanFilenameTimestamp(filename) }))
+        .map((filename) => ({
+            filename,
+            ts: parsePlanFilenameTimestamp(filename),
+        }))
         .filter((c): c is { filename: string; ts: Date } => c.ts !== null)
         .sort((a, b) => b.ts.getTime() - a.ts.getTime())
-        .map((c) => ({ filename: c.filename, fullPath: path.join(PTL_PLAN_FOLDER_PATH, c.filename) }));
+        .map((c) => ({
+            filename: c.filename,
+            fullPath: path.join(PTL_PLAN_FOLDER_PATH, c.filename),
+        }));
 }
 
 /** Finds the most recently-timestamped productionPlanPTL.json in the watched folder, if any. */
@@ -177,8 +183,11 @@ async function ingestPlanFile(
     const hardwareRows = rows.filter(
         (row) => normalizeWorkplace(row.workplace) === "hardware",
     );
-    const hardwareInfo = resolveHardwareOrders(
-        hardwareRows.map((row) => ({ salesOrder: row.salesOrder, position: row.position })),
+    const hardwareInfo = await resolveHardwareOrders(
+        hardwareRows.map((row) => ({
+            salesOrder: row.salesOrder,
+            position: row.position,
+        })),
     );
     // …and its rail type from the TMP file (via the label CSV), a few at a
     // time — one CSV + one TMP read per row on the network share.
@@ -187,7 +196,11 @@ async function ingestPlanFile(
         await Promise.all(
             hardwareRows.slice(i, i + 20).map(async (row) => {
                 const tmp = await lookupTmpData(row.salesOrder, row.position);
-                if (tmp?.railType) railTypes.set(`${row.salesOrder}::${row.position}`, tmp.railType);
+                if (tmp?.railType)
+                    railTypes.set(
+                        `${row.salesOrder}::${row.position}`,
+                        tmp.railType,
+                    );
             }),
         );
     }
@@ -201,7 +214,9 @@ async function ingestPlanFile(
         // getNonPtlItemsForOrder), so there's no need to distinguish them
         // in storage.
         const nonPtlItems =
-            hw?.nonPtlItems && hw.nonPtlItems.length > 0 ? JSON.stringify(hw.nonPtlItems) : null;
+            hw?.nonPtlItems && hw.nonPtlItems.length > 0
+                ? JSON.stringify(hw.nonPtlItems)
+                : null;
         await db("ptl_prep_queue")
             .insert({
                 workplace: row.workplace,
@@ -215,7 +230,8 @@ async function ingestPlanFile(
                 source_file: filename,
                 product_order: hw?.productOrder ?? null,
                 hardware_type: hw?.hardwareType ?? null,
-                rail_type: railTypes.get(`${row.salesOrder}::${row.position}`) ?? null,
+                rail_type:
+                    railTypes.get(`${row.salesOrder}::${row.position}`) ?? null,
                 non_ptl_items: nonPtlItems,
                 updated_at: db.fn.now(),
             })
@@ -229,7 +245,8 @@ async function ingestPlanFile(
                 source_file: filename,
                 product_order: hw?.productOrder ?? null,
                 hardware_type: hw?.hardwareType ?? null,
-                rail_type: railTypes.get(`${row.salesOrder}::${row.position}`) ?? null,
+                rail_type:
+                    railTypes.get(`${row.salesOrder}::${row.position}`) ?? null,
                 non_ptl_items: nonPtlItems,
                 updated_at: db.fn.now(),
             });
@@ -340,7 +357,9 @@ export async function checkForNewPlan(force = false): Promise<{
         }
 
         const rowCount = await ingestPlanFile(latest.filename, latest.fullPath);
-        console.log(`[PTL] New production plan file: ${latest.filename} — ingested ${rowCount} row(s)`);
+        console.log(
+            `[PTL] New production plan file: ${latest.filename} — ingested ${rowCount} row(s)`,
+        );
         return {
             checked: true,
             newFile: true,
@@ -381,7 +400,10 @@ function railFamily(railType: string): string {
  * for a hybrid (GSL) rail, or the rail's family when the order file hasn't
  * been found yet.
  */
-export function hardwareTypesFor(hardwareType: string | null, railType: string | null): string[] {
+export function hardwareTypesFor(
+    hardwareType: string | null,
+    railType: string | null,
+): string[] {
     const types = new Set<string>();
     if (hardwareType) types.add(hardwareType);
     if (railType && HYBRID_RAILS.has(railType)) {
@@ -441,23 +463,35 @@ export async function getPrepQueue(filters: PrepQueueFilters = {}) {
     // physical preparation is blocked by an external decision (e.g. the
     // planning department has locked the order for reprinting). A single
     // batch query fetches all relevant locks so this is not N+1.
-    const [{ locked, tox }, unlocks] = await Promise.all([fetchMasterplanFlags(rows), fetchUnlockTimes(rows)]);
+    const [{ locked, tox }, unlocks] = await Promise.all([
+        fetchMasterplanFlags(rows),
+        fetchUnlockTimes(rows),
+    ]);
     return rows
         .map((row) => {
-            const isLocked = locked.has(`${row.project_number}::${row.position}`);
+            const isLocked = locked.has(
+                `${row.project_number}::${row.position}`,
+            );
             const unlockKey = keyOf(row.project_number, row.position);
             // Was locked in Masterplan and isn't now; unlocked_at null = time unknown.
             const unlocked = !isLocked && unlocks.has(unlockKey);
             return {
                 ...row,
-                hardware_types: hardwareTypesFor(row.hardware_type, row.rail_type),
+                hardware_types: hardwareTypesFor(
+                    row.hardware_type,
+                    row.rail_type,
+                ),
                 locked: isLocked,
                 tox: tox.has(`${row.project_number}::${row.position}`),
                 unlocked,
-                unlocked_at: unlocked ? unlocks.get(unlockKey) ?? null : null,
+                unlocked_at: unlocked ? (unlocks.get(unlockKey) ?? null) : null,
             };
         })
-        .filter((row) => !filters.hardwareType || row.hardware_types.includes(filters.hardwareType));
+        .filter(
+            (row) =>
+                !filters.hardwareType ||
+                row.hardware_types.includes(filters.hardwareType),
+        );
 }
 
 /**
@@ -504,7 +538,12 @@ export async function fetchMasterplanFlags(
             poz: r.position,
         }));
 
-        const found: { zak: string; poz: string; tisk_zamcen: any; den_zpracovani: any }[] = await mpDb("vyroba")
+        const found: {
+            zak: string;
+            poz: string;
+            tisk_zamcen: any;
+            den_zpracovani: any;
+        }[] = await mpDb("vyroba")
             .where(function () {
                 for (const c of conditions) {
                     this.orWhere({ zak: c.zak, poz: c.poz });
@@ -524,22 +563,6 @@ export async function fetchMasterplanFlags(
         );
     }
     return { locked, tox };
-}
-
-/** Distinct workplaces currently present in the queue, for building a filter UI. */
-export async function getPrepQueueWorkplaces(): Promise<string[]> {
-    const db = await getDb();
-    const rows = await db("ptl_prep_queue")
-        .distinct("workplace")
-        .orderBy("workplace");
-    return rows.map((r: any) => r.workplace);
-}
-
-/** Distinct Hardware types (Indy/Guardy/...) currently present in the queue, for building a filter UI. */
-export async function getPrepQueueHardwareTypes(): Promise<string[]> {
-    const db = await getDb();
-    const rows = await db("ptl_prep_queue").distinct("hardware_type", "rail_type");
-    return [...new Set(rows.flatMap((r: any) => hardwareTypesFor(r.hardware_type, r.rail_type)))].sort();
 }
 
 // ─── per-item prep checklist ────────────────────────────────────────────────
@@ -569,7 +592,9 @@ export const normalizeBaanCode = (code: string) => code.trim().toUpperCase();
 
 export async function listPrepBaanCodes(): Promise<PrepBaanCode[]> {
     const db = await getDb();
-    return db("prep_baan_codes").select("id", "code", "description").orderBy("code", "asc");
+    return db("prep_baan_codes")
+        .select("id", "code", "description")
+        .orderBy("code", "asc");
 }
 
 /**
@@ -577,14 +602,27 @@ export async function listPrepBaanCodes(): Promise<PrepBaanCode[]> {
  * by new lines, spaces, commas or semicolons). Codes already on the list
  * are skipped. Returns how many were actually new.
  */
-export async function addPrepBaanCodes(codes: string, description?: string): Promise<number> {
+export async function addPrepBaanCodes(
+    codes: string,
+    description?: string,
+): Promise<number> {
     const unique = Array.from(
-        new Set(codes.split(/[\s,;]+/).map(normalizeBaanCode).filter(Boolean)),
+        new Set(
+            codes
+                .split(/[\s,;]+/)
+                .map(normalizeBaanCode)
+                .filter(Boolean),
+        ),
     );
     if (unique.length === 0) return 0;
     const db = await getDb();
     const inserted = await db("prep_baan_codes")
-        .insert(unique.map((code) => ({ code, description: description?.trim() || null })))
+        .insert(
+            unique.map((code) => ({
+                code,
+                description: description?.trim() || null,
+            })),
+        )
         .onConflict("code")
         .ignore()
         .returning("id");
@@ -648,7 +686,9 @@ export async function getNonPtlItemsForOrder(
 
     const allowed = await getPrepBaanCodeSet(db);
     if (allowed) {
-        items = items.filter((item) => allowed.has(normalizeBaanCode(item.itemID)));
+        items = items.filter((item) =>
+            allowed.has(normalizeBaanCode(item.itemID)),
+        );
     }
     if (items.length === 0) {
         return { items: [], allPrepared: true };

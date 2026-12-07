@@ -2,9 +2,14 @@ jest.mock("../../config/database");
 
 function makeDb(row: any) {
     const where = jest.fn(() => ({ first: jest.fn().mockResolvedValue(row) }));
-    const onConflict = jest.fn(() => ({ merge: jest.fn().mockResolvedValue(undefined) }));
+    const onConflict = jest.fn(() => ({
+        merge: jest.fn().mockResolvedValue(undefined),
+    }));
     const insert = jest.fn(() => ({ onConflict }));
-    return Object.assign(jest.fn(() => ({ where, insert })), { fn: { now: () => "NOW()" } });
+    return Object.assign(
+        jest.fn(() => ({ where, insert })),
+        { fn: { now: () => "NOW()" } },
+    );
 }
 
 /** Re-requires config/database and printSettingsService together, fresh,
@@ -29,7 +34,9 @@ describe("printSettingsService", () => {
 
     it("loads the persisted value from print_settings on initPrintSettings", async () => {
         const { getDb, initPrintSettings, isPrintingEnabled } = freshModule();
-        (getDb as jest.Mock).mockResolvedValue(makeDb({ id: 1, enabled: false }));
+        (getDb as jest.Mock).mockResolvedValue(
+            makeDb({ id: 1, enabled: false }),
+        );
 
         await initPrintSettings();
 
@@ -55,7 +62,9 @@ describe("printSettingsService", () => {
         expect(isPrintingEnabled()).toBe(false);
         expect(db).toHaveBeenCalledWith("print_settings");
         const insertMock = (db as jest.Mock).mock.results[0]!.value.insert;
-        expect(insertMock).toHaveBeenCalledWith(expect.objectContaining({ id: 1, enabled: false }));
+        expect(insertMock).toHaveBeenCalledWith(
+            expect.objectContaining({ id: 1, enabled: false }),
+        );
 
         await setPrintingEnabled(true);
         expect(isPrintingEnabled()).toBe(true);

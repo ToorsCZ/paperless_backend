@@ -43,7 +43,11 @@ function resolveResourcePath(...segments: string[]) {
 }
 
 const ICC_PROFILE_PATH = resolveResourcePath("config", "icc", "sRGB2014.icc");
-const PDFA_DEF_TEMPLATE_PATH = resolveResourcePath("config", "pdfa", "PDFA_def_template.ps");
+const PDFA_DEF_TEMPLATE_PATH = resolveResourcePath(
+    "config",
+    "pdfa",
+    "PDFA_def_template.ps",
+);
 
 export type PdfaLevel = 1 | 2 | 3;
 

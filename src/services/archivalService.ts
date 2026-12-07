@@ -5,8 +5,12 @@ import path from "path";
 import crypto from "crypto";
 import { PDFDocument, PDFFont, StandardFonts } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { findFontFile } from "../utils/code39Barcode";
-import { getOrderHistory, OrderHistoryEvent, OrderHistoryEventType } from "./orderHistoryService";
+import { findFontFile, toFontSafeText } from "../utils/code39Barcode";
+import {
+    getOrderHistory,
+    OrderHistoryEvent,
+    OrderHistoryEventType,
+} from "./orderHistoryService";
 import { getDb } from "../config/database";
 import { DOC_MANAGER_URL } from "./workstationService";
 import {
@@ -26,7 +30,8 @@ const ARCHIVE_SHARE_PATH = process.env.ARCHIVE_SHARE_PATH || "";
 // app scans and ingests from (only SVM_<salesOrder>_<000>.pdf names are
 // taken, see archiveFilename). Empty = archive into ARCHIVE_SHARE_PATH.
 // ARCHIVE_GUARDY_PATH is its old name, from when only Guardy went there.
-const ARCHIVE_DMS_PATH = process.env.ARCHIVE_DMS_PATH || process.env.ARCHIVE_GUARDY_PATH || "";
+const ARCHIVE_DMS_PATH =
+    process.env.ARCHIVE_DMS_PATH || process.env.ARCHIVE_GUARDY_PATH || "";
 
 // How many days after an order is tagged "Complete" (via the workstation
 // kiosk's completion confirmation) it becomes eligible for archival.
@@ -153,9 +158,17 @@ async function getPbomTypesForOrder(orderId: string): Promise<number[]> {
  * only affects the archived FILENAME, not the real position used to fetch
  * the document from doc_manager or the folder it's written into.
  */
-export function archiveFilename(salesOrder: string | null, documentType: number, position: string): string {
+export function archiveFilename(
+    salesOrder: string | null,
+    documentType: number,
+    position: string,
+): string {
     const n = parseInt(position, 10);
-    const pos = Number.isNaN(n) ? position : String(documentType === DOCUMENT_TYPES.PBOM_MOTOR ? n + 1 : n).padStart(3, "0");
+    const pos = Number.isNaN(n)
+        ? position
+        : String(
+              documentType === DOCUMENT_TYPES.PBOM_MOTOR ? n + 1 : n,
+          ).padStart(3, "0");
     return `SVM_${salesOrder}_${pos}.pdf`;
 }
 
@@ -195,9 +208,11 @@ async function getCycleInfoForOrder(
 ): Promise<{ rows: CycleInfoRow[]; history: OrderHistoryEvent[] }> {
     const db = await getDb();
 
-    const completionRows: { cycle_index: number; employee_name: string; workstation: string }[] = await db(
-        "order_completion_log",
-    )
+    const completionRows: {
+        cycle_index: number;
+        employee_name: string;
+        workstation: string;
+    }[] = await db("order_completion_log")
         .where({ order_id: orderId })
         .orderBy("created_at", "desc")
         .select("cycle_index", "employee_name", "workstation");
@@ -211,7 +226,9 @@ async function getCycleInfoForOrder(
         }
     }
 
-    const cycleIndexes = Array.from(completedByCycle.keys()).sort((a, b) => a - b);
+    const cycleIndexes = Array.from(completedByCycle.keys()).sort(
+        (a, b) => a - b,
+    );
     if (cycleIndexes.length === 0) return { rows: [], history: [] };
 
     const [prepRows, checkRows, qcRows] = await Promise.all([
@@ -229,7 +246,11 @@ async function getCycleInfoForOrder(
         // scoped to this order's own pass.
         workstation
             ? db("order_qc_checks")
-                  .where({ project_number: projectNumber, position, workstation })
+                  .where({
+                      project_number: projectNumber,
+                      position,
+                      workstation,
+                  })
                   .whereIn("cycle_index", cycleIndexes)
                   .orderBy("created_at", "desc")
                   .select("cycle_index", "engineer_name", "status")
@@ -237,21 +258,38 @@ async function getCycleInfoForOrder(
     ]);
 
     const preparedByCycle = new Map<number, string>();
-    for (const r of prepRows as { cycle_index: number; employee_name: string }[]) {
-        if (!preparedByCycle.has(r.cycle_index)) preparedByCycle.set(r.cycle_index, r.employee_name);
+    for (const r of prepRows as {
+        cycle_index: number;
+        employee_name: string;
+    }[]) {
+        if (!preparedByCycle.has(r.cycle_index))
+            preparedByCycle.set(r.cycle_index, r.employee_name);
     }
     const checkedByCycle = new Map<number, string>();
-    for (const r of checkRows as { cycle_index: number; employee_name: string }[]) {
-        if (!checkedByCycle.has(r.cycle_index)) checkedByCycle.set(r.cycle_index, r.employee_name);
+    for (const r of checkRows as {
+        cycle_index: number;
+        employee_name: string;
+    }[]) {
+        if (!checkedByCycle.has(r.cycle_index))
+            checkedByCycle.set(r.cycle_index, r.employee_name);
     }
 
     // Latest QC row per cycle; a standing "issue" is marked up front (see
     // QC_ISSUE_MARK) so the archive never reads as if a failed QC had
     // passed — a marker at the end could be cut off with a long name.
     const qcByCycle = new Map<number, string>();
-    for (const r of (qcRows ?? []) as { cycle_index: number; engineer_name: string; status: string }[]) {
+    for (const r of (qcRows ?? []) as {
+        cycle_index: number;
+        engineer_name: string;
+        status: string;
+    }[]) {
         if (!qcByCycle.has(r.cycle_index)) {
-            qcByCycle.set(r.cycle_index, r.status === "ok" ? r.engineer_name : `${QC_ISSUE_MARK} ${r.engineer_name}`);
+            qcByCycle.set(
+                r.cycle_index,
+                r.status === "ok"
+                    ? r.engineer_name
+                    : `${QC_ISSUE_MARK} ${r.engineer_name}`,
+            );
         }
     }
 
@@ -264,7 +302,9 @@ async function getCycleInfoForOrder(
     }));
     // The table above shows only the latest of each; the history keeps
     // every round (check → QC problem → fix → check → QC …).
-    const history = workstation ? await getOrderHistory(projectNumber, position, workstation) : [];
+    const history = workstation
+        ? await getOrderHistory(projectNumber, position, workstation)
+        : [];
     return { rows, history };
 }
 
@@ -291,10 +331,17 @@ let archiveFontBytes: { regular: Buffer; bold: Buffer } | null | undefined;
 function loadArchiveFontBytes(): { regular: Buffer; bold: Buffer } | null {
     if (archiveFontBytes !== undefined) return archiveFontBytes;
     const regular = findFontFile(process.env.ARCHIVE_FONT_PATH, ["cour.ttf"]);
-    const bold = findFontFile(process.env.ARCHIVE_FONT_BOLD_PATH, ["courbd.ttf"]) ?? regular;
+    const bold =
+        findFontFile(process.env.ARCHIVE_FONT_BOLD_PATH, ["courbd.ttf"]) ??
+        regular;
     try {
         archiveFontBytes =
-            regular && bold ? { regular: fs.readFileSync(regular), bold: fs.readFileSync(bold) } : null;
+            regular && bold
+                ? {
+                      regular: fs.readFileSync(regular),
+                      bold: fs.readFileSync(bold),
+                  }
+                : null;
     } catch (err: any) {
         console.warn(`[ARCHIVE] Could not read Courier New (${err.message})`);
         archiveFontBytes = null;
@@ -308,7 +355,9 @@ function loadArchiveFontBytes(): { regular: Buffer; bold: Buffer } | null {
     return archiveFontBytes;
 }
 
-async function embedArchiveFonts(pdfDoc: PDFDocument): Promise<{ font: PDFFont; boldFont: PDFFont }> {
+async function embedArchiveFonts(
+    pdfDoc: PDFDocument,
+): Promise<{ font: PDFFont; boldFont: PDFFont }> {
     const bytes = loadArchiveFontBytes();
     if (bytes) {
         pdfDoc.registerFontkit(fontkit);
@@ -322,25 +371,6 @@ async function embedArchiveFonts(pdfDoc: PDFDocument): Promise<{ font: PDFFont; 
         font: await pdfDoc.embedFont(StandardFonts.Courier),
         boldFont: await pdfDoc.embedFont(StandardFonts.CourierBold),
     };
-}
-
-/**
- * Safety net for characters the embedded font can't draw (all of Czech is
- * covered by Courier New; this matters for the built-in-Courier fallback,
- * where č/ř/ď/ť/ň would make pdf-lib throw and drop the whole record page
- * from the archive). Such a character falls back to its base letter (ř → r).
- */
-export function toFontSafeText(text: string, supported: Set<number>): string {
-    let out = "";
-    for (const ch of text) {
-        if (supported.has(ch.codePointAt(0)!)) {
-            out += ch;
-            continue;
-        }
-        const base = ch.normalize("NFD")[0] ?? "";
-        out += supported.has(base.codePointAt(0) ?? -1) ? base : "?";
-    }
-    return out;
 }
 
 // Fits the 515pt between the margins at BODY_SIZE (0.6em per char).
@@ -384,7 +414,8 @@ export function wrapText(text: string, width: number): string[] {
             for (let w = word; w.length > 0; w = w.slice(width)) {
                 const piece = w.slice(0, width);
                 if (!line) line = piece;
-                else if (line.length + 1 + piece.length <= width) line += ` ${piece}`;
+                else if (line.length + 1 + piece.length <= width)
+                    line += ` ${piece}`;
                 else {
                     lines.push(line);
                     line = piece;
@@ -421,7 +452,10 @@ export async function appendCycleInfoPage(
     const safe = (s: string) => toFontSafeText(s, supported);
     // Always leaves at least one space before the next column, even when a
     // name has to be cut short.
-    const col = (s: string, w: number) => safe(s).slice(0, w - 1).padEnd(w);
+    const col = (s: string, w: number) =>
+        safe(s)
+            .slice(0, w - 1)
+            .padEnd(w);
 
     // ── line cursor: every draw goes through here, so any section can
     // flow onto a new page ──
@@ -440,7 +474,12 @@ export async function appendCycleInfoPage(
     };
     const drawTitle = (text: string) => {
         if (y - (TITLE_SIZE + 14) - LINE_HEIGHT < MARGIN) newPage();
-        page.drawText(safe(text), { x: MARGIN, y, size: TITLE_SIZE, font: boldFont });
+        page.drawText(safe(text), {
+            x: MARGIN,
+            y,
+            size: TITLE_SIZE,
+            font: boldFont,
+        });
         y -= TITLE_SIZE + 14;
     };
 
@@ -474,7 +513,11 @@ export async function appendCycleInfoPage(
         y -= LINE_HEIGHT;
         drawTitle("Historie");
         const historyHeader =
-            col("Čas", 19) + col("Cyklus", CYCLE_COL) + col("Událost", 13) + col("Kdo", NAME_COL) + col("Výsledek", 14);
+            col("Čas", 19) +
+            col("Cyklus", CYCLE_COL) +
+            col("Událost", 13) +
+            col("Kdo", NAME_COL) +
+            col("Výsledek", 14);
         drawLine(historyHeader, boldFont);
         onNewPage = () => drawLine(historyHeader, boldFont);
         const NOTE_INDENT = "    ";
@@ -484,11 +527,20 @@ export async function appendCycleInfoPage(
                     col(String(event.cycleIndex), CYCLE_COL) +
                     col(HISTORY_EVENT_LABEL[event.type], 13) +
                     col(event.by, NAME_COL) +
-                    col(event.status ? HISTORY_RESULT_LABEL[event.status] ?? event.status : "-", 14),
+                    col(
+                        event.status
+                            ? (HISTORY_RESULT_LABEL[event.status] ??
+                                  event.status)
+                            : "-",
+                        14,
+                    ),
             );
             if (event.note) {
                 // Notes are never cut short — wrapped in full.
-                for (const line of wrapText(`„${event.note}“`, LINE_CHARS - NOTE_INDENT.length)) {
+                for (const line of wrapText(
+                    `„${event.note}“`,
+                    LINE_CHARS - NOTE_INDENT.length,
+                )) {
                     drawLine(NOTE_INDENT + safe(line));
                 }
             }
@@ -521,7 +573,9 @@ async function archiveOrder(
     // Flat into the folder the DMS app scans, or else into
     // {project}/{position} folders of the archive share.
     const dmsDir = ARCHIVE_DMS_PATH || null;
-    const orderDir = dmsDir ?? path.join(ARCHIVE_SHARE_PATH, row.project_number, row.position);
+    const orderDir =
+        dmsDir ??
+        path.join(ARCHIVE_SHARE_PATH, row.project_number, row.position);
     let archivedCount = 0;
 
     const pbomTypes = await getPbomTypesForOrder(row.order_id);
@@ -530,7 +584,11 @@ async function archiveOrder(
             `archiving PBOM type(s): ${pbomTypes.map(documentTypeName).join(", ")}`,
     );
 
-    const cycleInfo = await getCycleInfoForOrder(row.order_id, row.project_number, row.position);
+    const cycleInfo = await getCycleInfoForOrder(
+        row.order_id,
+        row.project_number,
+        row.position,
+    );
 
     for (const documentType of pbomTypes) {
         const doc = await fetchDocumentBuffer(
@@ -552,7 +610,11 @@ async function archiveOrder(
         // the archive entirely.
         let bufferToArchive = doc.buffer;
         try {
-            bufferToArchive = await appendCycleInfoPage(doc.buffer, cycleInfo.rows, cycleInfo.history);
+            bufferToArchive = await appendCycleInfoPage(
+                doc.buffer,
+                cycleInfo.rows,
+                cycleInfo.history,
+            );
         } catch (err: any) {
             console.error(
                 `[ARCHIVE] Failed to append cycle info page for order ${row.order_id}: ${err.message} — archiving without it`,
@@ -566,7 +628,11 @@ async function archiveOrder(
         fs.writeFileSync(tmpInputPath, bufferToArchive);
 
         try {
-            const outputFilename = archiveFilename(row.sales_order, documentType, row.position);
+            const outputFilename = archiveFilename(
+                row.sales_order,
+                documentType,
+                row.position,
+            );
             const outputPath = path.join(orderDir, outputFilename);
 
             if (dmsDir) {
@@ -574,9 +640,14 @@ async function archiveOrder(
                 // finished PDFs may ever land there: build the PDF/A locally
                 // (Ghostscript writes slowly), then copy the finished file in
                 // in one go. A copy that fails halfway is removed.
-                const tmpOutputPath = path.join(os.tmpdir(), `archive-out-${crypto.randomBytes(8).toString("hex")}.pdf`);
+                const tmpOutputPath = path.join(
+                    os.tmpdir(),
+                    `archive-out-${crypto.randomBytes(8).toString("hex")}.pdf`,
+                );
                 try {
-                    await convertToPdfA(tmpInputPath, tmpOutputPath, { title: doc.filename });
+                    await convertToPdfA(tmpInputPath, tmpOutputPath, {
+                        title: doc.filename,
+                    });
                     try {
                         fs.copyFileSync(tmpOutputPath, outputPath);
                     } catch (err) {
@@ -651,7 +722,8 @@ export async function runArchivalSweep(): Promise<void> {
 
         for (const row of dueRows) {
             try {
-                const { archivedCount, attemptedCount } = await archiveOrder(row);
+                const { archivedCount, attemptedCount } =
+                    await archiveOrder(row);
                 await db("order_archive_log").where({ id: row.id }).update({
                     archived_at: db.fn.now(),
                     last_error: null,
@@ -681,4 +753,3 @@ export async function runArchivalSweep(): Promise<void> {
         sweepInFlight = false;
     }
 }
-

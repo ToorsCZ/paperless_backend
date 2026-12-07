@@ -114,7 +114,9 @@ export function resolvePbomTypeForWorkplace(workplace: string): number {
  * the manual completion of orders that never went through P2L, where the
  * opened document is all there is to go on.
  */
-export function completionWorkplaceForPbomType(documentType: number): string | null {
+export function completionWorkplaceForPbomType(
+    documentType: number,
+): string | null {
     if (documentType === DOCUMENT_TYPES.PBOM_HARDWARE) return "Hardware";
     if (documentType === DOCUMENT_TYPES.PBOM_MOTOR) return "Motor";
     return null;
@@ -128,12 +130,19 @@ export function completionWorkplaceForPbomType(documentType: number): string | n
  * folders, e.g. ...\Production_BOM\Hardware; its siblings are the others.
  * Non-PBOM / unknown types stay in editedPdfPath itself.
  */
-export function editedPdfDirForType(editedPdfPath: string, documentType: number | null): string {
-    const name = documentType == null ? undefined : DOCUMENT_TYPE_NAMES[documentType];
+export function editedPdfDirForType(
+    editedPdfPath: string,
+    documentType: number | null,
+): string {
+    const name =
+        documentType == null ? undefined : DOCUMENT_TYPE_NAMES[documentType];
     if (!name?.startsWith("pbom_")) return editedPdfPath;
     const sub = name.slice("pbom_".length);
     // pbom_fixed_top_panel -> Fixed_top_panel, as the folders on the share
-    return path.join(path.dirname(editedPdfPath), sub[0]!.toUpperCase() + sub.slice(1));
+    return path.join(
+        path.dirname(editedPdfPath),
+        sub[0]!.toUpperCase() + sub.slice(1),
+    );
 }
 
 // ─── "Open any BOM" (search screen)────────────────────────────────────────
